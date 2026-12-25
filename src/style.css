@@ -1,0 +1,997 @@
+/* --px is the size of a drawn pixel: the cave, the panels and the letters all lie on it. */
+@font-face {
+    font-family: "Pixel 5x7";
+    src: url(../assets/fonts/pixel-5x7.ttf);
+}
+
+:root {
+    --px: 3px;
+    --sheet: url(../assets/art/art.png);
+    --edge: calc(var(--px) * 5);
+    /* what is left of the window beside the last whole drawn pixel */
+    --rest-x: mod(100vw, var(--px));
+    --rest-y: mod(100dvh, var(--px));
+    --ink: #0c1230;
+    --dark: #14224d;
+    --rock: #1d3269;
+    --rock-hover: #2b4a94;
+    --rock-light: #4477bd;
+    --text: #ffffff;
+    --muted: #a5bfe6;
+    --off: #7f9bd0;
+    --key: #a9b5d6;
+    --light: #ffd75a;
+    --copper: #ff9a5c;
+    --bad: #ff8a78;
+    /* a full ring, corners too: white letters stand on the bright sky without a ground */
+    --outline:
+        var(--px) 0 var(--ink),
+        calc(var(--px) * -1) 0 var(--ink),
+        0 var(--px) var(--ink),
+        0 calc(var(--px) * -1) var(--ink),
+        var(--px) var(--px) var(--ink),
+        calc(var(--px) * -1) var(--px) var(--ink),
+        var(--px) calc(var(--px) * -1) var(--ink),
+        calc(var(--px) * -1) calc(var(--px) * -1) var(--ink);
+    --frame:
+        0 calc(var(--px) * -1) var(--ink),
+        0 var(--px) var(--ink),
+        calc(var(--px) * -1) 0 var(--ink),
+        var(--px) 0 var(--ink);
+    /* the ground of what stands on the game: the cave shows through */
+    --veil: color-mix(in srgb, var(--ink) 50%, transparent);
+    /* a dark line around a picture, like the one around the letters */
+    --cut:
+        drop-shadow(var(--px) 0 0 var(--ink))
+        drop-shadow(calc(var(--px) * -1) 0 0 var(--ink))
+        drop-shadow(0 var(--px) 0 var(--ink))
+        drop-shadow(0 calc(var(--px) * -1) 0 var(--ink));
+}
+
+* {
+    box-sizing: border-box;
+}
+[hidden] {
+    display: none !important;
+}
+body {
+    height: 100dvh;
+    margin: 0;
+    overflow: hidden;
+    background: var(--ink);
+    color: var(--text);
+    font: calc(var(--px) * 10) / 1.2 "Pixel 5x7", monospace;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+}
+main {
+    position: relative;
+    height: 100%;
+    overflow: hidden;
+}
+#cave {
+    position: absolute;
+    display: block;
+    width: calc(var(--cave-px, var(--px)) * var(--view-width));
+    height: calc(var(--cave-px, var(--px)) * var(--view-height));
+    image-rendering: pixelated;
+    touch-action: none;
+}
+#signs {
+    position: absolute;
+    display: block;
+    width: calc(var(--px) * var(--signs-width));
+    height: calc(var(--px) * var(--signs-height));
+    image-rendering: pixelated;
+    pointer-events: none;
+}
+b,
+h1,
+p,
+i {
+    margin: 0;
+    font-size: inherit;
+    font-weight: normal;
+    font-style: normal;
+}
+
+/* #region [Buttons and keys] */
+button {
+    border: 0;
+    padding: calc(var(--px) * 2) calc(var(--px) * 5) calc(var(--px) * 4);
+    background: var(--rock);
+    box-shadow:
+        var(--frame),
+        inset 0 var(--px) var(--rock-light),
+        inset 0 calc(var(--px) * -1) var(--dark);
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+button:hover:not(:disabled) {
+    background: var(--rock-hover);
+    color: var(--light);
+}
+button:focus-visible {
+    outline: var(--px) solid var(--light);
+    outline-offset: var(--px);
+}
+button:disabled {
+    color: var(--off);
+    cursor: default;
+}
+#take,
+#act,
+#menu-buttons button:first-child {
+    background: var(--copper);
+    box-shadow:
+        var(--frame),
+        inset 0 var(--px) var(--light),
+        inset 0 calc(var(--px) * -2) #b85a2a;
+    color: var(--ink);
+    text-shadow: none;
+}
+#take:hover:not(:disabled),
+#act:hover:not(:disabled),
+#menu-buttons button:first-child:hover {
+    background: var(--light);
+    color: var(--ink);
+}
+#take:disabled,
+#act:disabled {
+    background: var(--rock);
+    box-shadow:
+        var(--frame),
+        inset 0 var(--px) var(--rock-light);
+    color: var(--off);
+}
+kbd {
+    padding: 0 calc(var(--px) * 3) calc(var(--px) * 2);
+    background: #ffffff;
+    box-shadow:
+        var(--frame),
+        inset 0 calc(var(--px) * -2) var(--key);
+    color: var(--ink);
+    font: inherit;
+    text-shadow: none;
+}
+.touch kbd {
+    display: none;
+}
+/* #endregion */
+
+/* #region [Pictures] */
+.icon {
+    display: block;
+    flex: none;
+    width: calc(var(--px) * var(--w));
+    height: calc(var(--px) * var(--h));
+    /* an odd size is filled up to an even one, so that the middle of a row lies on the pixel grid */
+    margin: 0 calc(var(--px) * mod(var(--w), 2)) calc(var(--px) * mod(var(--h), 2)) 0;
+    image-rendering: pixelated;
+    pointer-events: none;
+}
+.ore {
+    display: block;
+    flex: none;
+    width: calc(var(--px) * var(--w));
+    height: calc(var(--px) * var(--h));
+    background: var(--sheet) no-repeat;
+    background-size: calc(var(--px) * var(--sheet-w)) calc(var(--px) * var(--sheet-h));
+    background-position: calc(var(--px) * var(--x) * -1) calc(var(--px) * var(--y) * -1);
+    margin: 0 calc(var(--px) * mod(var(--w), 2)) calc(var(--px) * mod(var(--h), 2)) 0;
+    image-rendering: pixelated;
+    pointer-events: none;
+}
+.count {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--px) * 2);
+}
+.flying {
+    position: fixed;
+    z-index: 4;
+    top: 0;
+    left: 0;
+    pointer-events: none;
+}
+.carried {
+    position: fixed;
+    z-index: 5;
+    translate: -50% -50%;
+    scale: 1.5;
+    pointer-events: none;
+}
+/* #endregion */
+
+/* #region [Corners] */
+.panel {
+    padding: calc(var(--px) * 4);
+    background: color-mix(in srgb, var(--dark) 82%, transparent);
+    box-shadow:
+        0 0 0 var(--px) var(--ink),
+        inset 0 var(--px) var(--rock-light);
+    line-height: 1;
+    text-shadow: var(--outline);
+}
+#left,
+#wealth,
+#card,
+#goal {
+    line-height: 1;
+    text-shadow: var(--outline);
+}
+#left .icon,
+#left .ore,
+#wealth .icon,
+#card .icon,
+#card .ore,
+#goal .icon {
+    filter: var(--cut);
+}
+#left {
+    position: absolute;
+    top: var(--edge);
+    left: var(--edge);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: calc(var(--px) * 3);
+    pointer-events: none;
+}
+#pack {
+    pointer-events: auto;
+}
+#vitals,
+#life,
+#air-row,
+#pack-row,
+#loads {
+    display: flex;
+    align-items: center;
+}
+#vitals {
+    gap: calc(var(--px) * 5);
+}
+#life {
+    gap: var(--px);
+}
+#air-row {
+    gap: calc(var(--px) * 3);
+}
+#air {
+    width: calc(var(--px) * 50);
+    height: calc(var(--px) * 5);
+    margin-bottom: var(--px);
+    background: var(--ink);
+    box-shadow: 0 0 0 var(--px) var(--ink);
+}
+#air i {
+    display: block;
+    width: calc(var(--px) * var(--fill));
+    height: 100%;
+    background: #4fb8e6;
+    box-shadow: inset 0 var(--px) #a5e8fa;
+}
+#air.low i {
+    background: #ee5a52;
+    box-shadow: inset 0 var(--px) #ff9a78;
+    animation: beat 0.5s steps(2) infinite;
+}
+@keyframes beat {
+    50% {
+        opacity: 0.45;
+    }
+}
+/* marks beside the bar: how fast the air goes right now */
+#use {
+    display: flex;
+    gap: var(--px);
+    margin-bottom: var(--px);
+}
+#use i {
+    width: calc(var(--px) * 3);
+    height: calc(var(--px) * 5);
+    background: var(--ink);
+}
+#use[data-marks="1"] i:nth-child(-n + 1) {
+    background: #a5e8fa;
+}
+#use[data-marks="2"] i:nth-child(-n + 2) {
+    background: var(--light);
+}
+#use[data-marks="3"] i {
+    background: #ee5a52;
+}
+#pack-row {
+    gap: calc(var(--px) * 7);
+}
+#page-buttons button {
+    display: grid;
+    place-items: center;
+    width: calc(var(--px) * 16);
+    height: calc(var(--px) * 16);
+    padding: 0;
+    background: var(--veil);
+    box-shadow: none;
+}
+#page-buttons button:hover:not(:disabled) {
+    background: var(--rock);
+}
+#pack-row.preview #slots,
+#pack-row.preview #worth {
+    color: var(--light);
+}
+#pack-row.over #slots {
+    color: var(--bad);
+}
+#pack {
+    display: grid;
+    grid-template-columns: repeat(var(--columns), calc(var(--px) * 16));
+    justify-content: start;
+}
+/* an empty slot is lighter than the dark of the cave and darker than the sky */
+#pack i {
+    display: grid;
+    place-items: center;
+    height: calc(var(--px) * 16);
+    border: solid transparent;
+    border-width: 0 var(--px) var(--px) 0;
+    background: color-mix(in srgb, #7088c0 34%, transparent) padding-box;
+    touch-action: none;
+}
+/* a slot is 15 pixels wide inside: here an even size is filled up to an odd one */
+#pack .ore,
+#pack .icon {
+    margin: 0 calc(var(--px) * (1 - mod(var(--w), 2))) calc(var(--px) * (1 - mod(var(--h), 2))) 0;
+}
+#pack .taken {
+    background: color-mix(in srgb, color-mix(in srgb, var(--color) 40%, var(--ink)) 65%, transparent) padding-box;
+}
+#pack [data-place] {
+    cursor: grab;
+}
+#pack [data-place]:hover {
+    background: color-mix(in srgb, var(--color) 48%, var(--ink)) padding-box;
+}
+#pack .ghost {
+    box-shadow: inset 0 0 0 var(--px) var(--light);
+}
+#pack .out {
+    background: var(--ink) padding-box;
+    box-shadow: inset 0 0 0 var(--px) var(--copper);
+}
+.choosing #pack .at {
+    border-color: #ffffff;
+    box-shadow: inset 0 0 0 var(--px) #ffffff;
+}
+#loads {
+    flex-wrap: wrap;
+    gap: calc(var(--px) * 2) calc(var(--px) * 5);
+    max-width: calc(var(--px) * 191);
+    min-height: calc(var(--px) * 10);
+}
+.tall #loads {
+    max-width: calc(var(--px) * 143);
+}
+#loads .gone {
+    opacity: 0.35;
+}
+#loads .new {
+    color: var(--light);
+    animation: beat 0.8s steps(2) infinite;
+}
+#wealth {
+    position: absolute;
+    top: var(--edge);
+    right: calc(var(--edge) + var(--rest-x));
+    display: flex;
+    align-items: center;
+    gap: calc(var(--px) * 7);
+}
+#page-buttons {
+    display: flex;
+    gap: calc(var(--px) * 3);
+}
+.tall #wealth {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: calc(var(--px) * 3);
+}
+.tall #pack {
+    grid-template-columns: repeat(var(--columns-phone), calc(var(--px) * 16));
+}
+.tall #page-buttons {
+    order: -1;
+}
+/* #endregion */
+
+/* #region [Card of a find] */
+/* one strip at the foot of the window, under the diver */
+#card {
+    position: absolute;
+    bottom: calc(var(--px) * 8 + var(--rest-y));
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: calc(var(--px) * 8);
+    padding: calc(var(--px) * 3) calc(var(--px) * 4);
+    background: var(--veil);
+    touch-action: none;
+}
+#card-words {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: calc(var(--px) * 3);
+    min-width: 0;
+}
+#card-line,
+#card-top,
+#card-numbers,
+#card-habit,
+#card-swap,
+#card-buttons {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--px) * 3);
+}
+#card-line {
+    gap: calc(var(--px) * 3) calc(var(--px) * 8);
+}
+#card-top {
+    cursor: grab;
+}
+#card-numbers {
+    gap: calc(var(--px) * 6);
+}
+#card-habit,
+#card-swap {
+    min-height: calc(var(--px) * 10);
+}
+#card-buttons {
+    flex: none;
+    align-items: stretch;
+    gap: calc(var(--px) * 4);
+}
+#card-buttons button {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: calc(var(--px) * 3);
+    width: calc(var(--px) * 46);
+    height: calc(var(--px) * 17);
+    padding: 0 0 calc(var(--px) * 3);
+}
+#card-buttons #take {
+    width: calc(var(--px) * 50);
+}
+/* on a phone it stands over the thumbs; the name and the numbers have a line each, and the buttons are higher */
+.tall #card {
+    gap: calc(var(--px) * 4);
+    width: min(var(--px) * 181, 100vw - var(--px) * 14 - var(--rest-x));
+    padding-right: 0;
+    padding-left: 0;
+    bottom: calc(var(--px) * 64 + var(--rest-y));
+}
+/* each button stands right over one of the thumbs */
+.tall #card-buttons {
+    gap: calc(var(--px) * 6);
+}
+.tall #card-line {
+    flex-direction: column;
+    align-items: flex-start;
+}
+.tall #card-buttons button,
+.tall #card-buttons #take {
+    width: calc(var(--px) * 38);
+    height: calc(var(--px) * 32);
+    padding-bottom: calc(var(--px) * 2);
+}
+/* a finger may miss the buttons by a little */
+.touch #card-buttons button::after {
+    position: absolute;
+    inset: calc(var(--px) * -4) calc(var(--px) * -2);
+    content: "";
+}
+/* on a phone the goal stands under the pack: at the foot a falling diver would come behind it */
+.tall #goal {
+    position: fixed;
+    top: calc(var(--px) * 84);
+    left: calc(var(--px) * 7);
+    width: calc(100% - var(--px) * 14);
+}
+/* the words on it are an odd number of pixels wide: in the middle they would lie between two pixels */
+#card-buttons #take {
+    justify-content: flex-start;
+    padding-left: calc(var(--px) * 6);
+}
+.touch #card-buttons #take {
+    padding-left: calc(var(--px) * 14);
+}
+/* a narrow window has no room for the key beside the word, touch or not */
+.tall #take kbd {
+    display: none;
+}
+.tall #card-buttons #take {
+    padding-left: calc(var(--px) * 8);
+}
+/* #endregion */
+
+/* #region [What you can do here] */
+#here {
+    position: absolute;
+    right: var(--rest-x);
+    bottom: calc(var(--px) * 8 + var(--rest-y));
+    left: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: calc(var(--px) * 6);
+    pointer-events: none;
+}
+#here > * {
+    pointer-events: auto;
+}
+#lesson,
+#act {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--px) * 5);
+}
+#act {
+    min-height: calc(var(--px) * 17);
+}
+#lesson kbd {
+    padding: calc(var(--px) * 1) calc(var(--px) * 5) calc(var(--px) * 3);
+}
+#goal,
+.goal {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: calc(var(--px) * 4) calc(var(--px) * 8);
+}
+.need {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--px) * 3);
+}
+.tall.touch #here {
+    bottom: calc(var(--px) * 64);
+}
+.touch #lesson {
+    display: none;
+}
+/* #endregion */
+
+/* #region [Thumbs] */
+#touch {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: none;
+    align-items: flex-end;
+    gap: calc(var(--px) * 6);
+    height: calc(var(--px) * 58);
+    padding: 0 calc(var(--px) * 7) calc(var(--px) * 8);
+    pointer-events: none;
+}
+.touch #touch {
+    display: flex;
+}
+/* the map has the window for itself: only the two buttons stay */
+.map #left,
+.map #card,
+.map #touch,
+.map #here,
+.map #wealth .count {
+    display: none;
+}
+#touch > * {
+    pointer-events: auto;
+    touch-action: none;
+}
+#pad {
+    display: grid;
+    place-items: center;
+    width: calc(var(--px) * 50);
+    height: calc(var(--px) * 50);
+    margin-right: auto;
+    border-radius: 50%;
+    background: var(--veil);
+    box-shadow: 0 0 0 var(--px) var(--rock-light);
+}
+#stick {
+    width: calc(var(--px) * 18);
+    height: calc(var(--px) * 18);
+    border-radius: 50%;
+    background: var(--muted);
+    pointer-events: none;
+}
+#touch button {
+    display: grid;
+    place-items: center;
+    width: calc(var(--px) * 26);
+    height: calc(var(--px) * 32);
+    padding: 0;
+    background: var(--veil);
+    box-shadow: inset 0 0 0 var(--px) var(--rock-light);
+}
+#touch #touch-jump {
+    width: calc(var(--px) * 38);
+}
+#touch-rope.off .icon {
+    opacity: 0.35;
+}
+.touch[data-lesson="walk"] #pad,
+.touch[data-lesson="climb"] #pad {
+    background: #c06a34;
+    box-shadow: 0 0 0 var(--px) var(--light);
+}
+[data-lesson="walk"] #stick,
+[data-lesson="climb"] #stick {
+    background: var(--light);
+    animation: nudge 1s steps(4) infinite alternate;
+}
+[data-lesson="climb"] #stick {
+    animation-name: nudge-up;
+}
+[data-lesson="jump"] #touch-jump,
+[data-lesson="rope"] #touch-rope {
+    background: var(--copper);
+}
+@keyframes nudge {
+    from {
+        transform: translateX(-40%);
+    }
+    to {
+        transform: translateX(40%);
+    }
+}
+@keyframes nudge-up {
+    from {
+        transform: translateY(-40%);
+    }
+    to {
+        transform: translateY(40%);
+    }
+}
+/* #endregion */
+
+/* #region [Panels that stop the cave] */
+#menu {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    background: color-mix(in srgb, var(--ink) 69%, transparent);
+    text-align: center;
+}
+#sheet {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: calc(var(--px) * 7);
+    min-width: calc(var(--px) * 180);
+    max-width: calc(100% - var(--edge) * 2);
+    padding: calc(var(--px) * 7) calc(var(--px) * 8);
+}
+#menu h1 {
+    color: var(--light);
+    font-size: calc(var(--px) * 20);
+    line-height: 1;
+}
+#menu-body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: calc(var(--px) * 8);
+}
+#menu-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: calc(var(--px) * 8);
+}
+#menu-buttons button {
+    min-width: calc(var(--px) * 76);
+    padding: calc(var(--px) * 4) calc(var(--px) * 8) calc(var(--px) * 6);
+}
+.facts,
+.things {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: calc(var(--px) * 3);
+}
+.facts {
+    gap: calc(var(--px) * 5) calc(var(--px) * 10);
+    max-width: calc(var(--px) * 180);
+}
+.things {
+    max-width: calc(var(--px) * 170);
+}
+.core {
+    width: calc(var(--px) * 16);
+    height: calc(var(--px) * 18);
+    background: var(--sheet) calc(var(--px) * var(--core-x) * -1) 0 no-repeat;
+    background-size: calc(var(--px) * var(--sheet-w)) calc(var(--px) * var(--sheet-h));
+    image-rendering: pixelated;
+}
+.sound {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--px) * 4);
+}
+input[type="range"] {
+    width: calc(var(--px) * 100);
+    height: calc(var(--px) * 16);
+    margin: 0;
+    background: none;
+    appearance: none;
+    cursor: pointer;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+    height: calc(var(--px) * 5);
+    background: linear-gradient(to right, #4fb8e6 var(--part), var(--rock) var(--part));
+}
+input[type="range"]::-webkit-slider-thumb {
+    width: calc(var(--px) * 8);
+    height: calc(var(--px) * 13);
+    margin-top: calc(var(--px) * -4);
+    background: #ffffff;
+    appearance: none;
+}
+input[type="range"]::-moz-range-track {
+    height: calc(var(--px) * 5);
+    background: linear-gradient(to right, #4fb8e6 var(--part), var(--rock) var(--part));
+}
+input[type="range"]::-moz-range-thumb {
+    width: calc(var(--px) * 8);
+    height: calc(var(--px) * 13);
+    border: 0;
+    border-radius: 0;
+    background: #ffffff;
+}
+input[type="range"]:focus-visible {
+    outline: var(--px) solid var(--light);
+}
+/* #endregion */
+
+/* #region [Forge, house and lift] */
+/* a row for each thing: its picture on the left, two lines beside it */
+.wares {
+    display: grid;
+    grid-template-columns: repeat(2, calc(var(--px) * 194));
+    gap: calc(var(--px) * 2) calc(var(--px) * 4);
+}
+.tall .wares {
+    grid-template-columns: 1fr;
+    width: min(100vw - var(--px) * 8, var(--px) * 200);
+}
+.ware {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--px) * 3);
+    min-width: 0;
+    padding: calc(var(--px) * 2) calc(var(--px) * 2) calc(var(--px) * 3);
+    line-height: 1;
+}
+.ware-picture {
+    flex: none;
+}
+.ware:disabled:not(.finished) .ware-picture {
+    filter: brightness(0.6);
+}
+.ware-lines {
+    display: grid;
+    flex: 1;
+    gap: var(--px);
+    min-width: 0;
+}
+.ware-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: calc(var(--px) * 2);
+    height: calc(var(--px) * 10);
+    white-space: nowrap;
+}
+.ware-name {
+    flex: none;
+    width: calc(var(--px) * 38);
+    color: var(--text);
+    text-align: left;
+}
+.ware-words {
+    color: var(--muted);
+}
+.costs {
+    display: flex;
+    flex: 1;
+    justify-content: flex-end;
+    gap: calc(var(--px) * 4);
+}
+.ware .count {
+    height: calc(var(--px) * 10);
+}
+.change {
+    display: flex;
+    flex: none;
+    gap: calc(var(--px) * 4);
+}
+.change b {
+    color: var(--light);
+}
+.ware:disabled .change b {
+    color: inherit;
+}
+.ware .missing b {
+    color: var(--bad);
+}
+.ware .count:not(.missing) b {
+    color: var(--text);
+}
+.pips {
+    display: flex;
+    align-items: center;
+    gap: var(--px);
+    height: calc(var(--px) * 8);
+}
+.pips i {
+    width: calc(var(--px) * 3);
+    height: calc(var(--px) * 3);
+    background: var(--ink);
+}
+.pips i.on {
+    background: var(--light);
+}
+.wallet .count b {
+    color: var(--light);
+}
+.kinds-of-things,
+.landings {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: calc(var(--px) * 5);
+    max-width: calc(var(--px) * 270);
+}
+/* a wide window fits nine beside each other, so that a full house needs two rows and stays in a low window */
+body:not(.tall) .kinds-of-things {
+    gap: calc(var(--px) * 4);
+    max-width: calc(var(--px) * 392);
+}
+/* words can only be moved to a whole pixel when they are a box */
+#menu-buttons span {
+    display: inline-block;
+}
+/* one kind of thing: its picture and number, its worth, and what happens to it */
+.kind-button {
+    position: relative;
+    display: grid;
+    justify-items: center;
+    gap: calc(var(--px) * 2);
+    width: calc(var(--px) * 40);
+    padding: calc(var(--px) * 4) calc(var(--px) * 2);
+}
+.kind-button .count {
+    height: calc(var(--px) * 10);
+}
+.kind-button.kept {
+    background: var(--dark);
+}
+/* the next equipment asks for it */
+.kind-button.wanted::before {
+    position: absolute;
+    top: calc(var(--px) * 2);
+    left: calc(var(--px) * 2);
+    width: calc(var(--px) * 4);
+    height: calc(var(--px) * 4);
+    background: var(--light);
+    content: "";
+}
+/* the ways down are what counts here, not the way back */
+.landing,
+[data-name="lift"] #menu-buttons button:first-child {
+    background: var(--rock);
+    box-shadow:
+        var(--frame),
+        inset 0 var(--px) var(--rock-light),
+        inset 0 calc(var(--px) * -1) var(--dark);
+    color: var(--text);
+    text-shadow: var(--outline);
+}
+.landing.deepest {
+    background: var(--copper);
+    box-shadow:
+        var(--frame),
+        inset 0 var(--px) var(--light),
+        inset 0 calc(var(--px) * -2) #b85a2a;
+    color: var(--ink);
+    text-shadow: none;
+}
+.lift-hint {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: calc(var(--px) * 3);
+    margin: 0;
+}
+.landing {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: calc(var(--px) * 4);
+    width: calc(var(--px) * 46);
+    height: calc(var(--px) * 32);
+}
+/* no fire was lit there yet */
+.landing:disabled {
+    background: var(--dark);
+    box-shadow: var(--frame);
+}
+.landing:disabled .icon {
+    opacity: 0.35;
+}
+/* three wares and their gaps just fit beside each other on a phone of 360 pixels */
+.tall #sheet {
+    min-width: min(var(--px) * 180, 100% - var(--px) * 4);
+    max-width: calc(100% - var(--px) * 4);
+    padding: calc(var(--px) * 7) calc(var(--px) * 2);
+}
+
+.tall #menu-buttons {
+    gap: calc(var(--px) * 6);
+}
+/* the buttons stand on the edges of the rows over them */
+[data-name="shop"] #menu-buttons {
+    gap: calc(var(--px) * 4);
+}
+.tall [data-name="shop"] #menu-buttons {
+    align-self: stretch;
+}
+.tall [data-name="shop"] #menu-buttons button {
+    flex: 1;
+}
+/* nine rows need the height of a small phone: the coins stand beside the title */
+[data-name="shop"] #sheet {
+    position: relative;
+    gap: calc(var(--px) * 5);
+    padding-top: calc(var(--px) * 4);
+    padding-bottom: calc(var(--px) * 4);
+}
+[data-name="shop"] #menu-body {
+    gap: 0;
+}
+[data-name="shop"] .wallet {
+    position: absolute;
+    top: calc(var(--px) * 9);
+    right: calc(var(--px) * 8);
+}
+.low #menu[data-name="shop"] h1 {
+    font-size: calc(var(--px) * 10);
+}
+.low [data-name="shop"] .wallet {
+    top: calc(var(--px) * 4);
+}
+/* #endregion */
+
+/* nothing blinks or slides for someone who asked for less movement; the colors still tell it */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation: none !important;
+        transition: none !important;
+    }
+}

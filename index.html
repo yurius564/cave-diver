@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Cave Diver</title>
+    <link rel="stylesheet" href="src/style.css">
+  </head>
+  <body>
+    <main>
+      <canvas id="cave"></canvas>
+      <canvas id="signs"></canvas>
+
+      <div id="left">
+        <div id="vitals">
+          <div id="life" title="Hearts"></div>
+          <div id="air-row">
+            <span data-icon="air"></span>
+            <div id="air">
+              <i></i>
+            </div>
+            <div id="use" title="How fast the air goes right now">
+              <i></i>
+              <i></i>
+              <i></i>
+            </div>
+          </div>
+        </div>
+        <div id="pack-row">
+          <span class="count" title="Slots used / slots of the pack">
+            <span data-icon="pack"></span>
+            <b id="slots"></b>
+          </span>
+          <span class="count" title="Worth of the pack">
+            <span data-icon="coin"></span>
+            <b id="worth"></b>
+          </span>
+        </div>
+        <div id="pack"></div>
+        <div id="loads"></div>
+      </div>
+
+      <div id="card" hidden>
+        <div id="card-words">
+          <div id="card-line">
+            <div id="card-top">
+              <span id="card-picture"></span>
+              <b id="card-name"></b>
+            </div>
+            <div id="card-numbers">
+              <span class="count" title="Worth at the camp">
+                <span data-icon="coin"></span>
+                <b id="card-worth"></b>
+              </span>
+              <span class="count" title="Slots it takes">
+                <span data-icon="slot"></span>
+                <b id="card-slots"></b>
+              </span>
+            </div>
+          </div>
+          <p id="card-habit"></p>
+          <div id="card-swap" title="The thing under the marker: press to put it down or keep it"></div>
+        </div>
+        <div id="card-buttons">
+          <button id="take">
+            <kbd>E</kbd>
+            <span id="take-label"></span>
+          </button>
+          <button id="leave">Leave</button>
+        </div>
+      </div>
+
+      <div id="wealth">
+        <span class="count" title="Coins">
+          <span data-icon="coin"></span>
+          <b id="coins"></b>
+        </span>
+        <span class="count" title="Ropes">
+          <span data-icon="rope"></span>
+          <b id="ropes"></b>
+        </span>
+        <span id="page-buttons">
+          <button id="map" title="Map (M)">
+            <span data-icon="map"></span>
+          </button>
+          <button id="pause" title="Pause and sound (Esc)">
+            <span data-icon="pause"></span>
+          </button>
+        </span>
+      </div>
+
+      <div id="here">
+        <p id="goal" hidden></p>
+        <div id="lesson" hidden></div>
+        <button id="act" hidden></button>
+      </div>
+
+      <div id="touch">
+        <div id="pad">
+          <i id="stick"></i>
+        </div>
+        <button id="touch-rope" title="Rope">
+          <span data-icon="rope"></span>
+        </button>
+        <button id="touch-jump" title="Jump">
+          <span data-icon="jump"></span>
+        </button>
+      </div>
+
+      <div id="menu" hidden>
+        <div id="sheet" class="panel">
+          <h1 id="menu-title"></h1>
+          <div id="menu-body"></div>
+          <div id="menu-buttons"></div>
+        </div>
+      </div>
+    </main>
+
+    <script src="assets/art/art.js"></script>
+    <script src="src/looks.js"></script>
+    <script src="src/icons.js"></script>
+    <script src="src/finds.js"></script>
+    <script src="src/gear.js"></script>
+    <script src="src/house.js"></script>
+    <script src="src/dangers.js"></script>
+    <script src="src/features.js"></script>
+    <script src="src/cave.js"></script>
+    <script src="src/diver.js"></script>
+    <script src="src/sight.js"></script>
+    <script src="src/hazards.js"></script>
+    <script src="src/dive.js"></script>
+    <script src="assets/music/calm.js"></script>
+    <script src="assets/music/tense.js"></script>
+    <script src="src/music.js"></script>
+    <script src="src/sounds.js"></script>
+    <script src="src/fx.js"></script>
+    <script src="src/rock.js"></script>
+    <script src="src/light.js"></script>
+    <script src="src/danger-view.js"></script>
+    <script src="src/signs.js"></script>
+    <script src="src/view.js"></script>
+    <script src="src/page.js"></script>
+    <script src="src/facts.js"></script>
+    <script src="src/pack-panel.js"></script>
+    <script src="src/thumbs.js"></script>
+    <script src="src/menus.js"></script>
+    <script src="src/main.js"></script>
+  </body>
+</html>
