@@ -26,7 +26,8 @@ function countOf(icon, text, title) {
 /** The picture of a thing from the pack. */
 function thingOf(name) {
     if(name === 'core') return Icons.img('core');
-    const { x, y, w, h } = ART[name];
+    // a trophy has a larger picture for the panels, and this one for the cave and the slots
+    const { x, y, w, h } = ART[`${name}Find`] ?? ART[name];
     const $thing = make('b', 'ore');
     $thing.style.setProperty('--x', x);
     $thing.style.setProperty('--y', y);

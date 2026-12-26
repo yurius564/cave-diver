@@ -228,6 +228,15 @@ const ICONS = {
         '.sssssss.',
         '.........'
     ],
+    up: [
+        '.......',
+        '...w...',
+        '..www..',
+        '.w.w.w.',
+        '...w...',
+        '...w...',
+        '.......'
+    ],
     down: [
         '.......',
         '...w...',
@@ -347,6 +356,21 @@ const ICONS = {
         '.Qqqqqqn.',
         '.qqqqqnn.',
         '.........'
+    ],
+    // the pack that was left where you fell, on the map
+    fallen: [
+        '...kkkkk...',
+        '..kkqqqkk..',
+        '.kkqkkkqkk.',
+        'kkQQQQQQQkk',
+        'kQQQQQQQQqk',
+        'kqqwwwwwqnk',
+        'kqqwkwkwqnk',
+        'kqqwwwwwqnk',
+        'kqqqwkwqqnk',
+        'kqqqqqqqqnk',
+        'kknnnnnnnkk',
+        '.kkkkkkkkk.'
     ],
     boots: [
         '.........',

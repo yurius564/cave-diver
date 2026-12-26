@@ -24,7 +24,11 @@ const FINDS = {
     ember : { worth: 25,  slots: 2, layers: [1, 2, 3, 2, 2, 2, 2, 1, 1], bed: 'ground', habit: { fires: 2 } },
     lode  : { worth: 25,  slots: 1, layers: [2, 3, 2, 2, 1, 1, 1, 1, 1], bed: 'ground', habit: { irons: 1 } },
 
-    core  : { worth: 0, slots: 20, habit: { air: 2 } }
+    core  : { worth: 0, slots: 20, habit: { air: 2 } },
+    // the trophies: the shelf of the camp pays for them (TREASURES), they are never sold
+    compass: { worth: 0, slots: 2 },
+    idol   : { worth: 0, slots: 2 },
+    crown  : { worth: 0, slots: 2 }
 };
 
 // the kind of cave a save belongs to: one of another number starts a new cave

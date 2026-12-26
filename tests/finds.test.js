@@ -1,7 +1,7 @@
 /** node --test tests/finds.test.js: finds and their habits, fires, dives, the core */
 const test = require('node:test');
 const assert = require('node:assert');
-const { Cave, CAVE, Diver, CELL, Dive, FINDS, FIRE, GEAR, LAYERS, AIR_USE, REST_MELT, loadOf } = require('./load.js');
+const { Cave, CAVE, Diver, CELL, Dive, FINDS, FIRE, GEAR, LAYERS, AIR_USE, REST_MELT, TREASURES, loadOf } = require('./load.js');
 const { STILL, line, sketch, diveOf, diveIn } = require('./sketch.js');
 const { TIME, waysOf, cellOf } = require('./walker.js');
 
@@ -305,7 +305,8 @@ test('the lock of the core opens once every trophy is found, on the shelf or on 
     const { things } = dive.cave;
     const index = things.findIndex(({ kind }) => kind === 'core');
     const [first, ...rest] = dive.trophies;
-    dive.gear.pack = 2;
+    // the largest pack has room for the core beside a trophy
+    dive.gear.pack = 3;
     dive.museum = rest;
     dive.putDiver(things[index]);
     dive.touch();
@@ -313,7 +314,7 @@ test('the lock of the core opens once every trophy is found, on the shelf or on 
     dive.putDiver(things.find(({ kind, treasure }) => kind === 'treasure' && treasure === first));
     dive.touch();
     assert.ok(dive.hasFound(first) && dive.isCoreOpen, 'carried counts');
-    assert.equal(dive.slotsUsed, 0, 'and takes no room');
+    assert.equal(dive.slotsUsed, FINDS[TREASURES[first].name].slots);
     dive.putDiver(things[index]);
     dive.touch();
     assert.ok(dive.hasCore);

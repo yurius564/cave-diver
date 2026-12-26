@@ -78,8 +78,11 @@ const ART = {
   "finsGood": { x: 1170, y: 0, w: 6, h: 6, frames: 1 },
   "liftGood": { x: 1176, y: 0, w: 6, h: 6, frames: 1 },
   "ropeGood": { x: 1182, y: 0, w: 6, h: 6, frames: 1 },
-  "lock": { x: 1188, y: 0, w: 8, h: 8, frames: 1 },
-  "found": { x: 1196, y: 0, w: 6, h: 5, frames: 1 },
-  "missing": { x: 1202, y: 0, w: 5, h: 5, frames: 1 },
+  "compassPack": { x: 1188, y: 0, w: 8, h: 8, frames: 1 },
+  "idolPack": { x: 1196, y: 0, w: 8, h: 8, frames: 1 },
+  "crownPack": { x: 1204, y: 0, w: 8, h: 8, frames: 1 },
+  "lock": { x: 1212, y: 0, w: 8, h: 8, frames: 1 },
+  "found": { x: 1220, y: 0, w: 6, h: 5, frames: 1 },
+  "missing": { x: 1226, y: 0, w: 5, h: 5, frames: 1 },
 };
 const SHEET = { w: 1600, h: 44 };

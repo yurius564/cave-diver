@@ -58,8 +58,7 @@ class PackPanel {
     /** What the pack would be like then. */
     get next() {
         const { dive, nextThings: things } = this;
-        const names = this.nextNames;
-        if(dive.hasCore) names.push('core');
+        const names = [...this.nextNames, ...dive.carriedNames];
         return {
             slots: slotsOf(names),
             worth: Math.round(worthOf(things)),
@@ -71,13 +70,18 @@ class PackPanel {
         return this.dive.valueOf('pack');
     }
 
+    /** Things can always be put down, as long as the pack does not get fuller by it. */
     get fits() {
-        return this.next.slots <= this.size;
+        const most = this.here ? this.size : Math.max(this.size, this.dive.slotsUsed);
+        return this.next.slots <= most;
     }
 
-    /** Would it fit into an empty pack? The core needs a bigger one than the first two. */
+    /** Would it fit with everything else put down? The core needs a bigger pack than the first two, and a trophy on
+     *  the way up stays in its slots. */
     get canFit() {
-        return this.here === null || FINDS[this.here.item.name].slots <= this.size;
+        if(this.here === null) return true;
+        const free = this.size - slotsOf(this.dive.carriedNames);
+        return FINDS[this.here.item.name].slots <= free;
     }
 
     get isChange() {
@@ -107,7 +111,7 @@ class PackPanel {
     //#region [Choosing]
     /** Looks at what lies here; called while the cave runs. */
     update() {
-        const finds = [...this.moleHere(), ...this.dive.findsHere(), ...this.coreHere()];
+        const finds = [...this.moleHere(), ...this.dive.findsHere(), ...this.prizesHere()];
         const keys = finds.map(PackPanel.keyOf);
         for(const key of this.leftAlone) if(!keys.includes(key)) this.leftAlone.delete(key);
         const [here = null] = finds.filter(find => !this.leftAlone.has(PackPanel.keyOf(find)));
@@ -117,14 +121,18 @@ class PackPanel {
         this.render();
     }
 
-    /** The core goes into the pack by itself; without room for it, it is shown like a find. */
-    coreHere() {
+    /** Trophies and the core go into the pack by themselves; without room for one, it is shown like a find. */
+    prizesHere() {
         const { dive } = this;
-        const { things } = dive.cave;
         const { x, y } = dive.diver.tile;
-        const isCore = index => things[index].kind === 'core' && !dive.gone.has(index);
-        const cores = dive.isCoreOpen ? dive.cave.thingsNear(x, y).filter(isCore) : [];
-        return cores.map(index => ({ item: { name: 'core', worth: 0 }, index }));
+        const left = dive.cave.thingsNear(x, y).filter(index => !dive.gone.has(index));
+        return left.flatMap(index => {
+            const { kind, treasure } = dive.cave.things[index];
+            const isCore = kind === 'core' && dive.isCoreOpen;
+            if(!isCore && kind !== 'treasure') return [];
+            const { name, value } = isCore ? { name: 'core', value: 0 } : TREASURES[treasure];
+            return [{ item: { name, worth: value }, index, isPrize: true }];
+        });
     }
 
     /** A mole with something to swap: the card shows what you would get. */
@@ -192,7 +200,7 @@ class PackPanel {
         }
         const places = [...out].toSorted((a, b) => b - a);
         for(const place of places) this.dropFrom(place);
-        const isFind = here !== null && here.item.name !== 'core';
+        const isFind = here !== null && !here.isPrize;
         if(isFind) dive.takeFind(places, here);
         else dive.putDown(...places);
         // what was just put down lies here now: it is not offered again before you walk away
@@ -296,9 +304,10 @@ class PackPanel {
     renderNumbers() {
         const { dive, next, size } = this;
         const now = dive.slotsUsed;
-        const worth = Math.round(worthOf(dive.pack));
+        const prizes = dive.prizes.reduce((sum, { value }) => sum + value, 0);
+        const worth = this.isChange ? next.worth : Math.round(worthOf(dive.pack));
         setText('slots', this.isChange ? `${next.slots}/${size}` : `${now}/${size}`);
-        setText('worth', this.isChange ? next.worth : worth);
+        setText('worth', worth + prizes);
         $('pack-row').classList.toggle('preview', this.isChange && this.fits);
         $('pack-row').classList.toggle('over', this.isChange && !this.fits);
     }
@@ -311,11 +320,12 @@ class PackPanel {
             for(let slot = 0; slot < count; slot++) {
                 const $slot = make('i', look);
                 $slot.style.setProperty('--color', ORE_COLORS[name] ?? '#ffd75a');
+                $slot.title = name;
                 if(slot === 0) $slot.append(thingOf(name));
                 $slots.push($slot);
             }
         };
-        if(this.dive.hasCore) add('core', 'taken');
+        for(const name of this.dive.carriedNames) add(name, 'taken');
         if(here && !here.isMole) add(here.item.name, 'ghost');
         while($slots.length < size) $slots.push(make('i'));
         $('pack').style.setProperty('--columns', size / 2);
@@ -357,18 +367,8 @@ class PackPanel {
         };
         const $now = loads.map(load => draw(load, isIn(now, load) ? 'on' : 'new'));
         const $gone = gone.map(load => draw(load, 'gone'));
-        $('loads').replaceChildren(...this.drawPrizes(), ...$now, ...$gone);
-        $('loads').hidden = loads.length + gone.length + this.dive.prizes.length === 0;
-    }
-
-    /** The trophies on the way up take no slot; each shows the coins it brings at the camp. */
-    drawPrizes() {
-        return this.dive.prizes.map(({ name, value }) => {
-            const $prize = countOf(name, value, `${name}: ${value} coins once it is on the shelf of the camp`);
-            $prize.classList.add('on');
-            $prize.dataset.load = name;
-            return $prize;
-        });
+        $('loads').replaceChildren(...$now, ...$gone);
+        $('loads').hidden = loads.length + gone.length === 0;
     }
 
     renderCard() {

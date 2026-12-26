@@ -346,6 +346,37 @@ test('a treasure goes on the shelf of the camp and pays; after a faint it waits 
     assert.deepEqual(Dive.unpack(saved).museum, [1]);
 });
 
+test('a trophy takes slots: without room it stays in its vault, and it leaves less for the rest', () => {
+    const dive = new Dive(1);
+    const { things } = dive.cave;
+    const index = things.findIndex(({ kind, treasure }) => kind === 'treasure' && treasure === 2);
+    const { slots } = FINDS.crown;
+    dive.isUnder = true;
+    dive.pack = Array.from({ length: dive.valueOf('pack') - slots + 1 }, () => Dive.item('coal'));
+    dive.putDiver(things[index]);
+    dive.touch();
+    assert.equal(dive.carried.length, 0, 'one slot too few');
+    assert.ok(!dive.gone.has(index), 'it still stands there');
+    dive.pack.pop();
+    dive.touch();
+    assert.deepEqual(dive.carriedNames, ['crown']);
+    assert.equal(dive.room, 0, 'the pack is full');
+    assert.ok(!dive.canHold('coal'));
+    dive.pack.pop();
+    assert.ok(dive.canHold('coal') && !dive.canHold('ember'), 'one slot is free, not two');
+});
+
+test('a pack that is too full, from a save of older rules, can be emptied thing by thing', () => {
+    const dive = new Dive(1);
+    dive.isUnder = true;
+    dive.pack = Array.from({ length: dive.valueOf('pack') }, () => Dive.item('coal'));
+    dive.carried = [{ treasure: 0, index: 0 }, { treasure: 1, index: 1 }];
+    assert.ok(dive.room < 0);
+    dive.putDown(0);
+    assert.equal(dive.pack.length, dive.valueOf('pack') - 1, 'only what was picked goes');
+    assert.equal(dive.dropped.length, 1);
+});
+
 test('the camp grows: ropes at the forge, map board after some sales, the shelf with a treasure', () => {
     const dive = diveOf(78);
     const standAt = name => dive.putDiver({ x: dive.stationX(name), y: dive.home.y });

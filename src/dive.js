@@ -315,6 +315,7 @@ class Dive {
             this.tell('rope', thing);
         }
         else if(thing.kind === 'treasure') {
+            if(this.room < FINDS[TREASURES[thing.treasure].name].slots) return;
             this.gone.add(index);
             this.carried.push({ treasure: thing.treasure, index });
             this.tell('treasure', thing);
@@ -394,8 +395,12 @@ class Dive {
     }
 
     get slotsUsed() {
-        const inPack = slotsOf(this.pack.map(({ name }) => name));
-        return inPack + (this.hasCore ? FINDS.core.slots : 0);
+        return slotsOf([...this.pack.map(({ name }) => name), ...this.carriedNames]);
+    }
+
+    /** The trophies and the core on the way up: they fill slots beside the things of the pack. */
+    get carriedNames() {
+        return this.carried.map(({ treasure }) => treasure === 'core' ? 'core' : TREASURES[treasure].name);
     }
 
     get hasCore() {
@@ -424,8 +429,7 @@ class Dive {
     /** Is there room for one more thing, when those at these places are put down? */
     canHold(name, putDown = []) {
         const kept = this.pack.filter((none, place) => !putDown.includes(place)).map(item => item.name);
-        const core = this.hasCore ? FINDS.core.slots : 0;
-        return slotsOf([...kept, name]) + core <= this.valueOf('pack');
+        return slotsOf([...kept, ...this.carriedNames, name]) <= this.valueOf('pack');
     }
 
     /** What the pack does to the body and the air. */
@@ -493,7 +497,8 @@ class Dive {
     putDown(...places) {
         const isDone = this.layDown(places);
         // without its lodestone iron may need more room than there is
-        while(this.room < 0) this.layDown([this.pack.findLastIndex(({ name }) => name === 'iron')]);
+        const lastIron = () => this.pack.findLastIndex(({ name }) => name === 'iron');
+        while(this.room < 0 && lastIron() >= 0) this.layDown([lastIron()]);
         return isDone;
     }
 

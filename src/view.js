@@ -34,14 +34,15 @@ const PAINT_PAUSE = 1 / 60;                         // seconds from one picture 
 const PAINT_SLACK = 0.001;                          // seconds a screen of 60 pictures may be early
 const DEEP_WATER = 0.55;
 const VEIL = 0.16;
-const TALL_PACKS = ['ironPack', 'slabPack', 'corePack'];     // hang lower on a ladder, so that the head shows
+// hang lower on a ladder, so that the head shows
+const TALL_PACKS = ['ironPack', 'slabPack', 'corePack', 'compassPack', 'idolPack', 'crownPack'];
 const HURT_TIME = 280;                              // ms the hurt pose shows
 const FAINTING = { time: 1400, dim: 0.75 };             // ms you lie where you fell, and how much light goes meanwhile
 const MOLE_STEPS = [0, 0, 0, 1, 0, 0, 0, 1, 2];     // a mole sniffs, and blinks now and then
 const FIND_STEPS = [0, 0, 0, 0, 1, 2];              // frames of a find that moves: mostly still
 const ORE_COLORS = {
     coal: '#b3b8d0', copper: '#ff9a5c', silver: '#e6eef7', gold: '#ffd75a', cobalt: '#5a8cff', gem: '#8af0e0',
-    ruby: '#ff4a6a',
+    ruby: '#ff4a6a', compass: '#ffe6b0', idol: '#9ab04a', crown: '#ffd75a',
     core: '#ff9a4a', glass: '#f2a0c8', cork: '#c08a58', ice: '#a8dcff', iron: '#8a93a8', pearl: '#b8e08a', slab: '#a89a80',
     moss: '#7cc85c', geode: '#c050c8', ember: '#d0603a', lode: '#4fb8e6'
 };
@@ -765,14 +766,16 @@ class View {
         this.sprite(pack, place.x + left, place.y + y, { isFlipped });
     }
 
-    /** The heaviest thing in the pack shows, else how full it is. */
+    /** The core shows before all, then the best trophy, then the heaviest thing in the pack, else how full it is. */
     packLook() {
         const { dive } = this;
         if(dive.hasCore) return 'corePack';
+        const [best] = dive.prizes.toSorted((one, other) => other.value - one.value);
+        if(best) return `${best.name}Pack`;
         const names = dive.pack.map(({ name }) => name);
         if(names.includes('slab')) return 'slabPack';
         if(names.includes('iron')) return 'ironPack';
-        if(names.length === 0) return dive.prizes.length > 0 ? 'smallPack' : null;
+        if(names.length === 0) return null;
         return dive.slotsUsed > dive.valueOf('pack') / 2 ? 'fullPack' : 'smallPack';
     }
 

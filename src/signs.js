@@ -82,8 +82,24 @@ class Signs {
         });
         this.drawMapLayers(Math.max(12, left - 8), top);
         mark(dive.stationX('shop'), dive.home.y, '#e0aa6a');
-        if(dive.bag) mark(dive.bag.x, dive.bag.y, '#8af0e0');
+        if(dive.bag) this.drawFallen(left + dive.bag.x, top + dive.bag.y);
         if(Math.floor(this.now / 300) % 2) mark(dive.diver.tile.x, dive.diver.tile.y, '#ffd75a');
+    }
+
+    /** The pack that lies where you fell. On a wide window the map is taller than the screen: then the mark waits at the
+     *  edge, with an arrow to the way it is. */
+    drawFallen(x, y) {
+        const { ctx } = this;
+        const $pack = Icons.canvas('fallen');
+        const half = { x: Math.floor($pack.width / 2), y: Math.floor($pack.height / 2) };
+        const edge = half.y + 10;
+        const shown = Math.max(edge, Math.min(this.height - edge, y));
+        ctx.drawImage($pack, x - half.x, shown - half.y);
+        if(shown === y) return;
+        const isUnder = y > shown;
+        const $arrow = Icons.canvas(isUnder ? 'down' : 'up');
+        const arrowY = isUnder ? shown + half.y + 1 : shown - half.y - $arrow.height - 1;
+        ctx.drawImage($arrow, x - Math.floor($arrow.width / 2), arrowY);
     }
 
     /** A band of the layer colors beside the map, with the icon of each layer once it was reached. */
