@@ -65,7 +65,7 @@ module.exports = part => {
         for(const cave of caves) {
             const fires = cave.things.filter(({ kind }) => kind === 'camp');
             const last = ends(cave).map(cell => ({ x: cell % cave.width, y: Math.floor(cell / cave.width) }));
-            for(const { kind, at } of cave.dangers) {
+            for(const { kind, at } of cave.dangers.filter(({ height }) => height > 0)) {
                 counts[kind]++;
                 const what = `seed ${cave.seed}: ${kind} at ${at.x}, ${at.y}`;
                 const isNear = (spot, gap) => Math.abs(spot.x - at.x) <= gap && Math.abs(spot.y - at.y) <= gap;

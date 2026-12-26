@@ -2,6 +2,7 @@
 class Sounds {
     static KEY = 'shaft.volume';
     static USUAL = 0.5;
+    static VOICES = 2;           // players for each effect: how often it can sound at the same time
     // of the music: how loud an effect is
     static SHARE = 2 / 3;
     // what makes each effect as loud as the music
@@ -14,9 +15,9 @@ class Sounds {
         const kept = localStorage.getItem(Sounds.KEY);
         this.volume = kept === null ? Sounds.USUAL : Number(kept);
         this.before = this.volume || Sounds.USUAL;
-        this.files = {};
+        this.voices = {};
         for(const name of Object.keys(Sounds.LEVELS)) {
-            this.files[name] = new Audio(`assets/sfx/${name}.wav`);
+            this.voices[name] = Array.from({ length: Sounds.VOICES }, () => new Audio(`assets/sfx/${name}.wav`));
         }
         this.music = new Music();
         this.music.setVolume(this.volume);
@@ -38,8 +39,11 @@ class Sounds {
     play(name) {
         // browsers allow sound only after a click or a key
         if(this.volume === 0 || !navigator.userActivation?.hasBeenActive) return;
-        const sound = this.files[name].cloneNode();
+        // the one that waited longest: a new player for every sound would pile up on a phone
+        const sound = this.voices[name].shift();
+        this.voices[name].push(sound);
         sound.volume = this.volume * Sounds.SHARE * Sounds.LEVELS[name];
+        sound.currentTime = 0;
         sound.play().catch(() => { /* a file that is blocked stays silent */ });
     }
 }

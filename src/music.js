@@ -10,16 +10,24 @@ class Music {
         this.isQuiet = false;
         this.volume = 0;
         this.gains = {};
+        this.isStarted = false;
         // browsers play nothing before the first click or key, and not every key counts
         const start = () => {
-            if(navigator.userActivation?.hasBeenActive) this.start();
+            if(!this.isStarted && navigator.userActivation?.hasBeenActive) this.start();
         };
         for(const type of ['pointerup', 'keydown']) addEventListener(type, start);
         document.addEventListener('visibilitychange', () => this.rest());
+        this.prepare();
     }
 
-    async start() {
-        if(this.context) return;
+    /** The clock of the songs runs from here on. All the work was done before: the first press must not stop the game. */
+    start() {
+        this.isStarted = true;
+        this.context.resume();
+    }
+
+    /** Unpacks the songs and sets them up side by side, while the clock still stands. */
+    async prepare() {
         this.context = new AudioContext();
         const names = Object.keys(SONGS);
         const buffers = await Promise.all(names.map(name => this.read(SONGS[name].data)));
@@ -39,7 +47,9 @@ class Music {
     }
 
     read(text) {
-        const bytes = Uint8Array.from(atob(text), letter => letter.charCodeAt(0));
+        const letters = atob(text);
+        const bytes = new Uint8Array(letters.length);
+        for(let at = 0; at < letters.length; at++) bytes[at] = letters.charCodeAt(at);
         return this.context.decodeAudioData(bytes.buffer);
     }
 
@@ -67,7 +77,7 @@ class Music {
 
     /** Silent while the page is not in view */
     rest() {
-        if(!this.context) return;
+        if(!this.isStarted) return;
         if(document.hidden) this.context.suspend();
         else this.context.resume();
     }

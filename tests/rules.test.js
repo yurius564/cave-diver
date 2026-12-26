@@ -43,6 +43,22 @@ test('the body can do a bit more than the map counts on', () => {
     assert.ok(swimmer.y <= 3 * CELL, 'and gets out two tiles up');
 });
 
+test('the body goes through a gap of one tile, and slower on the grass than in the cave', () => {
+    const tunnel = sketch(['####################', '        ####        ', '                    ', '####################']);
+    const walker = standing(tunnel, 2, 2);
+    run(walker, 2, { ...STILL, x: 1 });
+    assert.ok(walker.x / CELL > 13, 'under the rock and out again');
+
+    const paceAt = mouth => {
+        const flat = sketch([...Array(7).fill(' '.repeat(20)), '#'.repeat(20)]);
+        if(mouth) flat.mouth = mouth;
+        const body = standing(flat, 2, 6);
+        run(body, 1, { ...STILL, x: 1 });
+        return body.vx;
+    };
+    assert.ok(paceAt({ x: 5, y: 6 }) < paceAt(null) * 0.8);
+});
+
 test('falling hurts from a height, deep water takes the harm away and shallow water a part of it', () => {
     const drop = depth => {
         const rows = Array.from({ length: 24 }, (none, y) => {
@@ -126,7 +142,7 @@ test('a jump off a ladder or rope is as high as one from the ground, also with u
     }
 });
 
-test('only up takes a ladder or rope: not walking past, not jumping through, not a thumb tilted a little', () => {
+test('only up and down take a ladder or rope: not walking past, not jumping through, not a thumb tilted a little', () => {
     const passes = [{ x: 1 }, { x: 1, y: 1 }, { x: 1, y: -1, isFlat: true }, { x: 1, jump: true }];
     for(const kind of ['ladder', 'rope']) {
         for(const keys of passes) {
@@ -139,6 +155,26 @@ test('only up takes a ladder or rope: not walking past, not jumping through, not
             assert.ok(!states.has('climb'), `${kind} with ${JSON.stringify(keys)}`);
             assert.ok(diver.x > 5 * CELL, `${kind} with ${JSON.stringify(keys)}: at ${diver.x / CELL}`);
         }
+    }
+});
+
+test('down takes a ladder or rope in the air too, but not one you just dropped off', () => {
+    for(const kind of ['ladder', 'rope']) {
+        const faller = new Diver(tower(kind), 3.6 * CELL, 5 * CELL);
+        run(faller, 0.1, STILL);
+        assert.equal(faller.state, 'air', `${kind}: falls past`);
+        run(faller, 0.05, { ...STILL, y: 1 });
+        assert.equal(faller.state, 'climb', `${kind}: down holds on`);
+
+        const high = hanging(kind);
+        const states = new Set();
+        run(high, 0.25, step => {
+            states.add(high.state);
+            return { ...STILL, y: 1, jump: true, pressed: step === 0 };
+        });
+        states.delete('climb');
+        assert.notEqual(high.state, 'climb', `${kind}: let go with down held`);
+        assert.ok(states.size > 0);
     }
 });
 

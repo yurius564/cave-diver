@@ -29,38 +29,58 @@ class Game {
     // air a second from which one, two and three marks are lit
     static USE_MARKS = [0.6, 1.7, 2.9];
 
-    constructor() {
+    /** Starts with a cave that is dug already: the one of `firstSeed`. */
+    constructor(cave) {
         this.sounds = new Sounds();
-        this.view = new View($('cave'), $('signs'));
+        this.view = new View($('cave'), $('diver'), $('signs'));
         this.menus = new Menus(this);
         this.held = new Set();
         this.use = 0;
-        this.learned = new Set(JSON.parse(localStorage.getItem(`${Game.KEY}.learned`) ?? '[]'));
+        this.learned = Game.savedLessons();
         this.packPanel = new PackPanel(this);
         this.thumbs = new Thumbs({
             onJump: () => this.press('jump'),
             onRope: () => this.act(),
             onMove: thumb => this.learnMove(thumb.y !== 0)
         });
+        this.isDigging = false;          // another cave is on its way
         this.flights = [];
+        this.prizes = [];                // of the trophies that just came up: { name, earned }
         this.fillIcons();
         this.bind();
-        this.begin();
+        this.begin(cave);
         this.fitPixel();
         requestAnimationFrame(now => this.frame(now));
     }
 
     //#region [Run]
     /** A cave that was left goes on, but waits for a press; a new one starts at once. */
-    begin() {
-        const kept = Game.saved();
+    begin(cave) {
+        const kept = Game.saved(cave);
         if(kept) {
             this.start(kept.dive, kept.facts);
             this.menus.pause();
             return;
         }
-        const isFirst = this.learned.size === 0;
-        this.startOver(isFirst ? Game.FIRST : undefined, Game.savedGear());
+        // a save that does not work may have changed the cave already
+        const fresh = Game.savedCave() ? new Cave(Game.anySeed()) : cave;
+        this.startOver(fresh.seed, Game.savedGear(), fresh);
+    }
+
+    /** The number of the cave the page starts with: the one that was left, or a new one. */
+    static firstSeed() {
+        const kept = Game.savedCave();
+        if(kept) return kept.dive.seed;
+        const isFirst = Game.savedLessons().size === 0;
+        return isFirst ? Game.FIRST : Game.anySeed();
+    }
+
+    static anySeed() {
+        return Math.floor(Math.random() * 1e9);
+    }
+
+    static savedLessons() {
+        return new Set(JSON.parse(localStorage.getItem(`${Game.KEY}.learned`) ?? '[]'));
     }
 
     /** The equipment of a save whose cave can't go on after an update: nobody chose to start anew. */
@@ -69,16 +89,22 @@ class Game {
         catch { return Gear.none(); }
     }
 
-    static saved() {
+    /** The save as it was written, or null; a cave of older rules can't go on. */
+    static savedCave() {
         try {
             const kept = JSON.parse(localStorage.getItem(Game.KEY));
-            // a cave of older rules can't go on
-            if(kept?.dive.content !== CONTENT) return null;
-            return { dive: Dive.unpack(kept.dive), facts: new Facts(kept.facts) };
+            return kept?.dive.content === CONTENT ? kept : null;
         }
         catch {
             return null;
         }
+    }
+
+    static saved(cave) {
+        const kept = Game.savedCave();
+        if(!kept) return null;
+        try { return { dive: Dive.unpack(kept.dive, cave), facts: new Facts(kept.facts) }; }
+        catch { return null; }
     }
 
     save() {
@@ -89,8 +115,8 @@ class Game {
 
     /** A new cave starts below, in the first hall: the first dive has begun. Everything starts from zero; only a save
      *  that can't go on hands its gear over. */
-    startOver(seed = Math.floor(Math.random() * 1e9), gear = Gear.none()) {
-        const dive = new Dive(seed);
+    startOver(seed = Game.anySeed(), gear = Gear.none(), cave = undefined) {
+        const dive = new Dive(seed, cave);
         dive.putDiver(Game.firstHall(dive.cave) ?? dive.home);
         dive.wear(gear);
         this.start(dive, new Facts());
@@ -112,10 +138,22 @@ class Game {
         return null;
     }
 
+    /** Another cave from the menu: the bar shows while it is dug, and the old one stands still behind it. */
+    async digAnother() {
+        if(this.isDigging) return;
+        this.isDigging = true;
+        await opening.open();
+        const cave = await opening.makeCave(Game.anySeed());
+        this.startOver(cave.seed, Gear.none(), cave);
+        this.isDigging = false;
+        opening.close();
+    }
+
     start(dive, facts) {
         this.dive = dive;
         this.facts = facts;
         this.left = 0;
+        this.way = { x: 0, y: 0 };       // of the diver in the last tick
         this.goalLeft = 0;
         this.view.show(dive);
         this.packPanel.reset();
@@ -123,17 +161,19 @@ class Game {
     }
 
     get isWaiting() {
-        return this.menus.isOpen || this.view.isMapOpen || this.packPanel.isChoosing || this.view.fallen;
+        return this.isDigging || this.menus.isOpen || this.view.isMapOpen || this.packPanel.isChoosing || this.view.fallen;
     }
 
     frame(now) {
+        // asked for first: a picture that fails must not be the last one
+        requestAnimationFrame(next => this.frame(next));
+        if(this.isDigging) return;
         const seconds = Math.min(Game.MOST, (now - (this.last ?? now)) / 1000);
         this.last = now;
         if(!this.isWaiting) this.run(seconds);
         this.showHere();
         this.sounds.music.play(this.mood(), this.isWaiting);
         this.view.draw(now, seconds);
-        requestAnimationFrame(next => this.frame(next));
     }
 
 
@@ -153,13 +193,16 @@ class Game {
         while(this.left >= Game.STEP) {
             this.left -= Game.STEP;
             const keys = this.keys();
+            const { x, y } = this.body;
             this.dive.climbing = keys.y;
             this.dive.update(Game.STEP, keys);
+            this.way = { x: this.body.x - x, y: this.body.y - y };
             if(this.dive.isUnder) this.facts.note(this.dive);
             steps++;
             // a dive that ends stops the clock at once
             if(isUnder && !this.dive.isUnder) this.left = 0;
         }
+        this.view.setWay(this.way, this.left / Game.STEP);
         if(steps === 0) return;
         this.feelAir(air, steps * Game.STEP);
         this.takeEvents();
@@ -179,8 +222,8 @@ class Game {
 
     /** Where the diver is in the window. */
     placeOnPage() {
-        const { left, top, cavePixel: pixel } = this.view;
-        return { x: (this.body.x - left) * pixel, y: (this.body.y - 6 - top) * pixel };
+        const { camera, cavePixel: pixel } = this.view;
+        return { x: (this.body.x - camera.x) * pixel, y: (this.body.y - 4 - camera.y) * pixel };
     }
 
     /** How fast the air goes right now, read from the air itself. */
@@ -199,6 +242,7 @@ class Game {
         if(hasFainted) this.view.showFall(() => this.menus.fainted());
         else if(hasWonNow) this.menus.won();
         else if(dive.pack.length > 0) this.menus.unload();
+        else this.prizes = [];
     }
 
     keys() {
@@ -250,7 +294,7 @@ class Game {
         if(this.hereLook === look) return;
         this.hereLook = look;
         $('goal').hidden = !isGoal;
-        if(isGoal) $('goal').replaceChildren(...Game.goalParts());
+        if(isGoal) $('goal').replaceChildren(...Game.goalParts(this.dive));
         document.body.dataset.lesson = lesson ?? '';
         $('lesson').hidden = lesson === null;
         if(lesson) this.fillLesson(Game.LESSONS[lesson]);
@@ -269,11 +313,12 @@ class Game {
         }
     }
 
-    /** The goal in a few words, and the way to it: coins buy the pack with room for the core. */
-    static goalParts() {
+    /** The goal in a few words, and the way to it: the trophies open its lock, and it needs that much room. */
+    static goalParts(dive) {
+        const $trophies = countOf('crown', dive.trophies.length, 'Trophies that open the lock of the core');
         const $pack = countOf('pack', FINDS.core.slots, 'Slots the core needs');
         const next = () => Icons.img('next');
-        const $way = make('span', 'need', Icons.img('coin'), next(), $pack, next(), Icons.img('core'));
+        const $way = make('span', 'need', $trophies, next(), $pack, next(), Icons.img('core'));
         return [Game.GOAL, $way];
     }
 
@@ -322,11 +367,11 @@ class Game {
 
     /** A number or word that rises from the diver. */
     say(text, color, time, icon) {
-        this.view.say(text, this.body.x, this.body.y - 16, color, time, icon);
+        this.view.say(text, this.body.x, this.body.y - 12, color, time, icon);
     }
 
     burst(color, count, up) {
-        this.view.burst(this.body.x, this.body.y - 6, color, count, up);
+        this.view.burst(this.body.x, this.body.y - 4, color, count, up);
     }
 
     onDive() {
@@ -349,7 +394,9 @@ class Game {
         this.view.showHurt();
         this.sounds.play('hurt');
         this.say(`-${amount}`, '#e08a5c', 1.1, 'heart');
-        nudge($('cave'), [{ filter: 'brightness(1.4)' }, { filter: 'none' }], 160);
+        for(const name of ['cave', 'diver']) {
+            nudge($(name), [{ filter: 'brightness(1.4)' }, { filter: 'none' }], 160);
+        }
     }
 
     onFaint() {
@@ -490,15 +537,17 @@ class Game {
         this.save();
     }
 
+    /** Nothing is won yet: the prize comes with the shelf. */
     onTreasure({ treasure }) {
-        this.sounds.play('coins');
-        this.burst('#ffd75a', 9, 70);
+        this.sounds.play('take');
         this.say('', '#ffd75a', 2, TREASURES[treasure].name);
         this.save();
     }
 
-    onShelve({ earned }) {
+    onShelve({ treasure, earned }) {
+        this.prizes.push({ name: TREASURES[treasure].name, earned });
         this.sounds.play('coins');
+        this.burst('#ffd75a', 9, 70);
         this.say(`+${earned}`, '#ffd98a', 2, 'coin');
         this.save();
     }
@@ -543,7 +592,7 @@ class Game {
     }
 
     onKey(event) {
-        if(event.ctrlKey || event.metaKey || event.altKey) return;
+        if(event.ctrlKey || event.metaKey || event.altKey || this.isDigging) return;
         const key = event.key.toLowerCase();
         if(key === 'n' && !event.repeat) this.toggleSound();
         if(this.menus.isOpen) {
@@ -689,4 +738,10 @@ class Game {
     //#endregion
 }
 
-document.fonts.load('10px "Pixel 5x7"').finally(() => { window.game = new Game(); });
+async function openGame() {
+    await document.fonts.load('10px "Pixel 5x7"').catch(() => []);
+    const cave = await opening.makeCave(Game.firstSeed());
+    window.game = new Game(cave);
+    opening.close();
+}
+openGame();

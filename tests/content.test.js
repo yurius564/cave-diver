@@ -1,7 +1,7 @@
 /** node --test tests/content.test.js: moss, geode, ember, lodestone, the mole, and saves of another kind of cave */
 const test = require('node:test');
 const assert = require('node:assert');
-const { CONTENT, Dive, FINDS, FIRE, LAYERS, MOLE, slotsOf, worthOf, loadOf } = require('./load.js');
+const { Cave, CONTENT, Dive, FINDS, FIRE, LAYERS, MOLE, slotsOf, worthOf, loadOf } = require('./load.js');
 const { diveOf } = require('./sketch.js');
 
 const item = name => ({ name, worth: FINDS[name].worth });
@@ -111,7 +111,66 @@ test('a mole swaps one find for another, once in a dive', () => {
     assert.equal(again.traded.size, 1, 'saved');
     dive.isUnder = false;
     dive.openDive();
+    dive.putDiver(dive.cave.things.find(({ kind }) => kind === 'mole'));
     assert.ok(dive.trade(), 'the next dive');
+});
+
+test('a cave where a trophy cannot be fetched is dug again: no room for it, or its way in closed', () => {
+    const faults = {
+        noRoom: { vaultSpot: tries => tries > 1 },
+        wayClosed: { placeThings: tries => tries > 1 }
+    };
+    for(const [name, fault] of Object.entries(faults)) {
+        class Unlucky extends Cave {
+            build(number) {
+                this.tries = (this.tries ?? 0) + 1;
+                return super.build(number);
+            }
+
+            vaultSpot(...given) {
+                const isFine = fault.vaultSpot?.(this.tries) ?? true;
+                return isFine ? super.vaultSpot(...given) : null;
+            }
+
+            *placeThings() {
+                yield* super.placeThings();
+                if(fault.placeThings?.(this.tries) ?? true) return;
+                const { x, y } = this.vaults[1];
+                for(const side of [-5, 5]) for(let up = 0; up < 3; up++) this.cells[(y - up) * this.width + x + side] = 1;
+            }
+        }
+        const cave = new Unlucky(63);
+        assert.equal(cave.tries, 2, name);
+        assert.equal(cave.countOf('treasure'), 3, name);
+        assert.ok(cave.canBeWon(), name);
+    }
+});
+
+test('every dive the moles are somewhere else in their layer, dry and with nothing beside them; a save keeps it', () => {
+    const molesOf = ({ cave }) => cave.things.filter(({ kind }) => kind === 'mole');
+    const placeOf = ({ x, y }) => `${x},${y}`;
+    for(let seed = 1; seed <= 4; seed++) {
+        const dive = diveOf(seed * 7919);
+        const { cave } = dive;
+        const good = cave.goodPlaces();
+        const layers = molesOf(dive).map(({ y }) => Cave.layerIndexAt(y));
+        for(let number = 1; number <= 5; number++) {
+            const before = molesOf(dive).map(placeOf);
+            dive.putDiver({ x: cave.mouth.x, y: cave.mouth.y + 9 });
+            dive.isUnder = false;
+            dive.openDive();
+            const moles = molesOf(dive);
+            assert.deepEqual(moles.map(({ y }) => Cave.layerIndexAt(y)), layers, 'one in every layer');
+            moles.forEach((mole, at) => {
+                assert.notEqual(placeOf(mole), before[at], `seed ${seed}, dive ${number}, layer ${layers[at] + 1}`);
+                assert.ok(good.has(mole.y * cave.width + mole.x) && !cave.isWater(mole.x, mole.y));
+                const isClose = one => one.kind !== 'mole' && Math.hypot(one.x - mole.x, one.y - mole.y) < 2;
+                assert.ok(!cave.things.some(isClose), 'alone');
+            });
+        }
+        const again = Dive.unpack(JSON.parse(JSON.stringify(dive.toSave())));
+        assert.deepEqual(molesOf(again).map(placeOf), molesOf(dive).map(placeOf));
+    }
 });
 
 test('a save of an older kind of cave starts a new one, without an error', () => {

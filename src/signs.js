@@ -5,11 +5,13 @@ const SIGN_UNDER_PACK = 124;     // drawn pixels from the top of a phone: under 
 
 const SIGN_BESIDE_PACK = 203;    // and from the left of a wide window: beside twelve slots
 
+const SIGNS_PAUSE = 30;          // ms until the signs are drawn again: they change slowly
+
 class Signs {
     constructor(view, $cvn) {
         this.view = view;
         this.$cvn = $cvn;
-        this.ctx = $cvn.getContext('2d');
+        this.ctx = brushOf($cvn);
         this.strip = { top: 30, height: 120 };
         this.mapRight = 0;
         this.resize(VIEW.width, VIEW.height);
@@ -23,6 +25,7 @@ class Signs {
     resize(width, height) {
         this.width = width;
         this.height = height;
+        this.drawnAt = -Infinity;
         this.$cvn.width = width;
         this.$cvn.height = height;
         this.$cvn.style.setProperty('--signs-width', width);
@@ -37,6 +40,8 @@ class Signs {
     }
 
     draw() {
+        if(this.now - this.drawnAt < SIGNS_PAUSE) return;
+        this.drawnAt = this.now;
         this.ctx.clearRect(0, 0, this.width, this.height);
         this.drawLowAir();
         this.drawDepth();
@@ -113,8 +118,8 @@ class Signs {
     drawDepth() {
         const { ctx, dive } = this;
         const strip = { left: this.width - 9, ...this.strip };
-        const scale = strip.height / (CAVE.height - CAVE.surface);
-        const at = row => strip.top + Math.round((row - CAVE.surface) * scale);
+        const { meters } = this.cave;
+        const at = row => strip.top + Math.round(Math.min(meters, row - CAVE.surface) / meters * strip.height);
         this.frame(strip.left - 1, strip.top - 1, 5, strip.height + 2, INK);
         LAYERS.forEach((layer, index) => {
             const from = at(Cave.layerTop(index));

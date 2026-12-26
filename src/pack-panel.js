@@ -19,7 +19,6 @@ const HABITS = {
 const LABELS = { lode: 'lodestone' };
 
 class PackPanel {
-    static DRAG = 6;             // px the mouse or finger moves before it carries something
     static TOGGLES = [' ', 'x', 'w', 's', 'arrowup', 'arrowdown'];
 
     constructor(game) {
@@ -124,7 +123,7 @@ class PackPanel {
         const { things } = dive.cave;
         const { x, y } = dive.diver.tile;
         const isCore = index => things[index].kind === 'core' && !dive.gone.has(index);
-        const cores = dive.cave.thingsNear(x, y).filter(isCore);
+        const cores = dive.isCoreOpen ? dive.cave.thingsNear(x, y).filter(isCore) : [];
         return cores.map(index => ({ item: { name: 'core', worth: 0 }, index }));
     }
 
@@ -140,8 +139,9 @@ class PackPanel {
         return find.laid ?? find.index;
     }
 
-    /** E: takes the find; when there is no room, first asks what to put down. */
+    /** E: takes the find; when there is no room it says so, and asks what to put down. */
     take() {
+        if(!this.fits) this.game.onFull();
         if(this.fits) this.confirm();
         else if(this.dive.pack.length > 0 && this.canFit) this.open();
         else this.game.onNo();
@@ -239,72 +239,39 @@ class PackPanel {
         $('leave').onclick = () => this.leave();
 
         $('pack').addEventListener('pointerdown', event => this.onDown(event));
-        $('card-top').addEventListener('pointerdown', event => this.onDown(event));
         $('pack').addEventListener('pointerover', event => this.onOver(event));
-        window.addEventListener('pointermove', event => this.onMove(event));
         window.addEventListener('pointerup', event => this.onUp(event));
-        window.addEventListener('pointercancel', () => this.stopDrag());
+        window.addEventListener('pointercancel', () => { this.pressed = null; });
     }
 
-    /** A thing of the pack, or the picture on the card, is taken in the hand. */
+    static placeOf($element) {
+        const $slot = $element?.closest('[data-place]');
+        return $slot ? Number($slot.dataset.place) : null;
+    }
+
     onDown(event) {
-        if(this.game.menus.isOpen || this.drag) return;
-        const $slot = event.target.closest('[data-place]');
-        const isFind = event.target.closest('#card-top') !== null && this.here !== null;
-        if(!$slot && !isFind) return;
+        const place = PackPanel.placeOf(event.target);
+        if(this.game.menus.isOpen || place === null) return;
         event.preventDefault();
-        const place = $slot ? Number($slot.dataset.place) : null;
-        const { name } = isFind ? this.here.item : this.dive.pack[place];
-        const { pointerId, clientX: x, clientY: y } = event;
-        this.drag = { pointerId, x, y, place, name, $ghost: null };
+        this.pressed = { pointerId: event.pointerId, place };
     }
 
-    /** While the cave waits, the marker follows the mouse. */
-    onOver({ target }) {
-        const $slot = target.closest('[data-place]');
-        if(!$slot || !this.isChoosing || this.drag) return;
-        this.cursor = Number($slot.dataset.place);
+    /** While the cave waits, the marker follows the mouse. Not a finger: the slots drawn anew under it would lose
+     *  its press. */
+    onOver({ target, pointerType }) {
+        const place = PackPanel.placeOf(target);
+        if(pointerType !== 'mouse' || place === null || !this.isChoosing) return;
+        this.cursor = place;
         this.render();
     }
 
-    onMove({ pointerId, clientX, clientY }) {
-        const { drag } = this;
-        if(!drag || drag.pointerId !== pointerId) return;
-        const way = Math.hypot(clientX - drag.x, clientY - drag.y);
-        if(!drag.$ghost && way < PackPanel.DRAG) return;
-        if(!drag.$ghost) {
-            drag.$ghost = make('div', 'carried', thingOf(drag.name));
-            document.body.append(drag.$ghost);
-            if(drag.place !== null && !this.isChoosing) this.open(drag.place);
-        }
-        drag.$ghost.style.left = `${clientX}px`;
-        drag.$ghost.style.top = `${clientY}px`;
-    }
-
-    /** Dropped outside the pack: to put down. Dropped on the pack: to keep, or to take. Not moved: a click. */
+    /** A press on a slot picks its thing, a second one lets it stay. The slots may have been drawn anew meanwhile, so
+     *  what lies under the finger now is looked up. */
     onUp({ pointerId, clientX, clientY }) {
-        const { drag } = this;
-        if(!drag || drag.pointerId !== pointerId) return;
-        this.stopDrag();
-        if(!drag.$ghost) {
-            if(drag.place !== null) this.toggle(drag.place);
-            return;
-        }
-        const box = $('left').getBoundingClientRect();
-        const isInside = clientX > box.left && clientX < box.right;
-        const isOnPack = isInside && clientY > box.top && clientY < box.bottom;
-        if(drag.place === null) {
-            if(isOnPack) $('take').click();
-            return;
-        }
-        if(isOnPack) this.out.delete(drag.place);
-        else this.out.add(drag.place);
-        this.render();
-    }
-
-    stopDrag() {
-        this.drag?.$ghost?.remove();
-        this.drag = null;
+        const { pressed } = this;
+        if(pressed?.pointerId !== pointerId) return;
+        this.pressed = null;
+        if(PackPanel.placeOf(document.elementFromPoint(clientX, clientY)) === pressed.place) this.toggle(pressed.place);
     }
     //#endregion
 
@@ -314,9 +281,9 @@ class PackPanel {
         const { dive, here, out, isChoosing, cursor } = this;
         const things = dive.pack.map(({ name, worth }) => `${name}${Math.round(worth)}`);
         const offer = here ? `${here.isMole}${here.item.name}${Math.round(here.item.worth)}` : '';
-        const core = dive.hasCore ? 'core' : '';
+        const carried = dive.carried.map(({ treasure }) => treasure);
         const state = [[...out], isChoosing, cursor];
-        const look = [this.size, things, core, offer, ...state].join('|');
+        const look = [this.size, things, carried, offer, ...state].join('|');
         if(this.look === look) return;
         this.look = look;
         this.renderNumbers();
@@ -390,8 +357,18 @@ class PackPanel {
         };
         const $now = loads.map(load => draw(load, isIn(now, load) ? 'on' : 'new'));
         const $gone = gone.map(load => draw(load, 'gone'));
-        $('loads').replaceChildren(...$now, ...$gone);
-        $('loads').hidden = loads.length + gone.length === 0;
+        $('loads').replaceChildren(...this.drawPrizes(), ...$now, ...$gone);
+        $('loads').hidden = loads.length + gone.length + this.dive.prizes.length === 0;
+    }
+
+    /** The trophies on the way up take no slot; each shows the coins it brings at the camp. */
+    drawPrizes() {
+        return this.dive.prizes.map(({ name, value }) => {
+            const $prize = countOf(name, value, `${name}: ${value} coins once it is on the shelf of the camp`);
+            $prize.classList.add('on');
+            $prize.dataset.load = name;
+            return $prize;
+        });
     }
 
     renderCard() {

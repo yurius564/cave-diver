@@ -7,7 +7,7 @@ const DANGER_REACH = 16;
 const FRAME_TIMES = { pool: 220, whirl: 90, flag: 160, steam: 90, bell: 600 };      // ms
 const SHIVERS = 8;                 // times a stone changes sides before it falls
 const WHIRL = { apart: 6, wide: 10, gap: 5 };             // pixels
-const GUST_LINES = { apart: 7, long: 9, gap: 38, speed: 0.16 };       // pixels, and pixels in a ms
+const GUST_LINES = { apart: 7, long: 9, gap: 38, speed: 0.16, opacity: 0.4 };       // pixels, and pixels in a ms
 const LIFT_LINES = { long: 6, gap: 24, speed: 0.05, columns: [2, 6] };
 const VEIN = { reach: 5, rows: 2, least: 3 };         // tiles between ores of one vein, and how many make one
 const DOOR_TIME = 500;             // ms a door sinks
@@ -42,7 +42,7 @@ class DangerView {
         this.drawDoors();
         this.drawHelps();
         this.cave.dangers.forEach((danger, index) => {
-            if(!this.isNear(danger)) return;
+            if(danger.height === 0 || !this.isNear(danger)) return;
             this[danger.kind](danger, this.dive.hazards.lookOf(index));
         });
     }
@@ -66,6 +66,7 @@ class DangerView {
         this.view.sprite(name, x * CELL + (CELL - w) / 2, (y + 1) * CELL - h, options);
     }
 
+    /** Is the pixel not in the rock? */
     isOpen(x, y) {
         return !this.cave.isSolid(Math.floor(x / CELL), Math.floor(y / CELL));
     }
@@ -143,11 +144,11 @@ class DangerView {
     vent({ x, y, height }, { phase, part }) {
         const floor = y + height - 1;
         this.stand('vent', x, floor, { frame: { calm: 0, warn: 1, blow: 2 }[phase] });
-        const mouth = (floor + 1) * CELL - 4;
-        const left = x * CELL - 1;
+        const mouth = (floor + 1) * CELL - 3;
+        const left = x * CELL;
         if(phase === 'warn') {
             const rise = Math.round(part * 8);
-            this.view.sprite('puff', left, mouth - ART.puff.h - rise, { frame: part < 0.5 ? 0 : 1 });
+            this.view.sprite('puff', left + 1, mouth - ART.puff.h - rise, { frame: part < 0.5 ? 0 : 1 });
         }
         if(phase === 'blow') this.view.sprite('steam', left, mouth - ART.steam.h, { frame: this.frame('steam', 3) });
     }
@@ -163,11 +164,11 @@ class DangerView {
 
     gustLines({ x, y, width, height, side }) {
         const { ctx, view } = this;
-        const { apart, long, gap, speed } = GUST_LINES;
+        const { apart, long, gap, speed, opacity } = GUST_LINES;
         const from = x * CELL;
         const wide = width * CELL;
         ctx.fillStyle = WIND_COLOR;
-        ctx.globalAlpha = 0.35 + FX.strength / 2;
+        ctx.globalAlpha = opacity;
         for(let row = 3; row < height * CELL; row += apart) {
             const start = Math.floor(view.idle * speed + row * 11) % gap;
             for(let way = start - gap; way < wide; way += gap) this.gustLine(from, wide, side, way, long, y * CELL + row);
@@ -280,7 +281,7 @@ class DangerView {
 
     /** A tile and the ones around it, whose edges change with it. */
     repaint(column, row) {
-        const ctx = this.view.$rock.getContext('2d');
+        const ctx = brushOf(this.view.$rock);
         for(let y = (row - 1) * CELL; y < (row + 2) * CELL; y++) {
             for(let x = (column - 1) * CELL; x < (column + 2) * CELL; x++) {
                 ctx.fillStyle = this.rock.colorAt(x, y);
@@ -295,7 +296,10 @@ class DangerView {
         const { light } = this.view;
         const spots = this.tilesAround(cells, Math.ceil(WALL.deep / CELL) + 1);
         for(const { x, y } of spots) light.shores[y * cave.width + x] = light.isShore(x, y) ? 1 : 0;
-        for(const { x, y } of spots) this.measure(light, x, y);
+        for(const { x, y } of spots) {
+            this.measure(light, x, y);
+            light.settle(x, y);
+        }
         // lamps look again at what they can reach
         light.depths.clear();
         light.eye = null;

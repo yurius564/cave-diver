@@ -1,12 +1,13 @@
 /** The body: walking, jumping, climbing, hanging, swimming and falling. In pixels and seconds, 8 pixels a tile. */
 
 const CELL = 8;
-const BODY = { width: 6, height: 12 };
+const BODY = { width: 6, height: 8 };
 const PACE = {
     walk: 74, run: 900, gravity: 430, fall: 300, jump: 158, cut: 0.45,
     climb: 52, swim: 56, float: 26, waterDrag: 5, leap: 168,
     still: 4,                                          // pixels a second that count as standing still
-    lowJump: 134, lowLeap: 134, sink: 60, hop: 100      // with a slab; with iron: down, and up from a lake floor
+    lowJump: 134, lowLeap: 134, sink: 60, hop: 100,     // with a slab; with iron: down, and up from a lake floor
+    camp: { walk: 0.65, jump: 0.79 }                    // parts of it on the grass, where everything is close together
 };
 const GRACE = { edge: 0.09, press: 0.12 };       // s: a jump just after the edge, or just before landing
 const FALL = { safe: 7, perHeart: 3, soft: 3 };   // tiles: no harm up to safe; soft = water this deep takes it all
@@ -32,6 +33,7 @@ class Diver {
         this.wind = 0;             // pixels a second to the side, in the air only
         this.isLifted = false;     // in wind that blows up
         this.jumpedOff = null;     // the column of the climb it jumped off, until it may be taken again
+        this.isLettingGo = false;  // dropped off a climb: down takes none until it was let go once
         this.pull = 0;             // pixels a second a whirl pulls down
         this.events = [];
     }
@@ -39,6 +41,16 @@ class Diver {
     //#region [Around]
     get tile() {
         return { x: Math.floor(this.x / CELL), y: Math.floor((this.y - 1) / CELL) };
+    }
+
+    /** On the grass around the mine mouth or over it, not in the cave. */
+    get isAtCamp() {
+        const { mouth } = this.cave;
+        return mouth !== undefined && this.y <= (mouth.y + 1) * CELL;
+    }
+
+    get walkPace() {
+        return this.isAtCamp ? PACE.walk * PACE.camp.walk : PACE.walk;
     }
 
     /** Does a body with its feet there touch rock? */
@@ -129,27 +141,31 @@ class Diver {
 
     /** The speed up of a jump, the same from the ground and from a climb. */
     get push() {
-        return this.isLow ? PACE.lowJump : PACE.jump * (1 + this.boots * 0.06);
+        const push = this.isLow ? PACE.lowJump : PACE.jump * (1 + this.boots * 0.06);
+        return this.isAtCamp ? push * PACE.camp.jump : push;
     }
 
-    /** Only up takes a ladder or rope. Down does it from the top alone, where there is no other way onto it. */
+    /** Up and down take a ladder or rope, nothing else does. */
     wantsHold(keys) {
         const isFalling = this.vy >= 0;
-        if(keys.y >= 0 || isFalling) this.jumpedOff = null;
+        if(keys.y === 0 || isFalling) this.jumpedOff = null;
+        if(keys.y <= 0) this.isLettingGo = false;
         if(keys.y === 0 || keys.isFlat) return false;
-        return keys.y < 0 || this.isOnGround;
+        return !this.isLettingGo;
     }
 
     grab({ y }) {
-        // down takes the ladder under the feet, or one a step aside; up the one beside the chest
-        const hold = y > 0 ? this.holdAt(8) ?? this.holdAt(8, 7) : this.holdAt(0);
+        // from the ground down takes the ladder under the feet, or one a step aside; else it is the one beside the chest
+        const isFromTop = y > 0 && this.isOnGround;
+        const hold = isFromTop ? this.holdAt(8) ?? this.holdAt(8, 7) : this.holdAt(0);
         if(!hold || this.isBlocked(hold.x, this.y)) return false;
         // from above the top, the body lands on it first: holding on to nothing froze it in the air
         const column = Math.floor(hold.x / CELL);
         const chest = Math.floor((this.y - 5) / CELL);
         if(!this.cave.climbAt(column, chest)) return false;
-        if(y < 0 && (column === this.jumpedOff || this.y <= this.topOf(column, chest))) return false;
-        if(y > 0 && this.isOnGround && !this.cave.climbAt(Math.floor(hold.x / CELL), Math.floor(this.y / CELL))) return false;
+        if(!isFromTop && column === this.jumpedOff) return false;
+        if(y < 0 && this.y <= this.topOf(column, chest)) return false;
+        if(isFromTop && !this.cave.climbAt(Math.floor(hold.x / CELL), Math.floor(this.y / CELL))) return false;
         this.hold = hold;
         this.x = hold.x;
         this.vx = 0;
@@ -191,7 +207,8 @@ class Diver {
         this.sinceGround = 9;
         this.state = 'air';
         this.jumpedOff = Math.floor(this.hold.x / CELL);
-        this.vx = x * PACE.walk;
+        this.isLettingGo = isDrop;
+        this.vx = x * this.walkPace;
         this.vy = isDrop ? 0 : -this.push;
         this.events.push({ type: 'jump' });
     }
@@ -230,7 +247,7 @@ class Diver {
     walkOn(dt, keys) {
         const wasOnGround = this.isOnGround;
         this.sinceGround = wasOnGround ? 0 : this.sinceGround + dt;
-        const goal = keys.x * PACE.walk + (wasOnGround ? 0 : this.wind);
+        const goal = keys.x * this.walkPace + (wasOnGround ? 0 : this.wind);
         const pull = PACE.run * dt * (wasOnGround ? this.grip : 0.6);
         this.vx += Math.max(-pull, Math.min(pull, goal - this.vx));
         if(this.sincePress < GRACE.press && this.sinceGround < GRACE.edge) {

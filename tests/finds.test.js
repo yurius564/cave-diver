@@ -279,6 +279,7 @@ test('there is no last dive, and fires fill up again with each one', () => {
 test('the core needs its slots, takes the air, and wins on the shelf, however late', () => {
     const dive = diveOf(15);
     const core = dive.cave.things.find(({ kind }) => kind === 'core');
+    dive.museum = [...dive.trophies];
     dive.putDiver(core);
     dive.touch();
     assert.equal(dive.hasCore, false, 'the first pack is too small');
@@ -299,9 +300,45 @@ test('the core needs its slots, takes the air, and wins on the shelf, however la
     assert.equal(dive.result, 'won');
 });
 
+test('the lock of the core opens once every trophy is found, on the shelf or on the way up', () => {
+    const dive = diveOf(17);
+    const { things } = dive.cave;
+    const index = things.findIndex(({ kind }) => kind === 'core');
+    const [first, ...rest] = dive.trophies;
+    dive.gear.pack = 2;
+    dive.museum = rest;
+    dive.putDiver(things[index]);
+    dive.touch();
+    assert.equal(dive.hasCore, false, 'one is missing');
+    dive.putDiver(things.find(({ kind, treasure }) => kind === 'treasure' && treasure === first));
+    dive.touch();
+    assert.ok(dive.hasFound(first) && dive.isCoreOpen, 'carried counts');
+    assert.equal(dive.slotsUsed, 0, 'and takes no room');
+    dive.putDiver(things[index]);
+    dive.touch();
+    assert.ok(dive.hasCore);
+    dive.hurt(9);
+    dive.pass(0.1);
+    assert.equal(dive.isCoreOpen, false, 'lost on the way up: locked again');
+});
+
+test('the core lies in the lowest place anybody can get to and leave, and the depth ends there', () => {
+    for(let seed = 1; seed <= 4; seed++) {
+        const { cave } = diveOf(seed * 7919);
+        const core = cave.things.find(({ kind }) => kind === 'core');
+        const rows = [...cave.goodPlaces()].map(cell => Math.floor(cell / cave.width));
+        assert.equal(core.y, Math.max(...rows));
+        assert.ok(cave.goodPlaces().has(core.y * cave.width + core.x));
+        assert.equal(cave.meters, core.y + 1 - CAVE.surface);
+        const isClose = one => one !== core && Math.max(Math.abs(one.x - core.x), Math.abs(one.y - core.y)) <= 1;
+        assert.deepEqual(cave.things.filter(isClose), [], `seed ${seed}: nothing beside it`);
+    }
+});
+
 test('after a faint the dive is over, you are at the camp, and the core lies in its place again', () => {
     const dive = diveOf(16);
     const index = dive.cave.things.findIndex(({ kind }) => kind === 'core');
+    dive.museum = [...dive.trophies];
     dive.gear.pack = 2;
     dive.putDiver(dive.cave.things[index]);
     dive.pass(0.1);

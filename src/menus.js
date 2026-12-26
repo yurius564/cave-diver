@@ -92,7 +92,7 @@ class Menus {
         const work = $button => {
             if($button.dataset.isSure) {
                 this.close();
-                this.game.startOver();
+                this.game.digAnother();
                 return;
             }
             $button.dataset.isSure = 'yes';
@@ -113,16 +113,16 @@ class Menus {
             'div', 'facts',
             countOf('climb', dive.dives, 'Dives'),
             countOf('coin', dive.earned, 'Coins earned in this cave'),
-            countOf('depth', `${dive.deepest}/${CAVE.height - CAVE.surface}`, 'Deepest point, in meters'),
+            countOf('depth', `${dive.deepest}/${dive.cave.meters}`, 'Deepest point, in meters'),
             countOf('pack', finds, 'Finds taken'),
             countOf('breaks', spoiled, 'Finds broken or melted'),
-            countOf('crown', `${dive.museum.length}/${TREASURES.length}`, 'Treasures on the shelf')
+            countOf('crown', `${dive.museum.length}/${dive.trophies.length}`, 'Trophies on the shelf')
         );
     }
 
     goalLine() {
         const isOver = this.dive.result !== null;
-        const parts = isOver ? ['The core is up'] : Game.goalParts();
+        const parts = isOver ? ['The core is up'] : Game.goalParts(this.dive);
         return make('p', 'goal', ...parts);
     }
 
@@ -171,7 +171,7 @@ class Menus {
 
     won() {
         const parts = [make('b', 'core'), make('p', '', `Up in dive ${this.dive.dives}`), this.factsRow()];
-        const newCave = { label: 'New cave', work: () => this.game.startOver() };
+        const newCave = { label: 'New cave', work: () => this.game.digAnother() };
         const walkOn = { label: 'Walk on', work: () => this.unloadRest() };
         this.open('won', 'The core is up', parts, [walkOn, newCave]);
     }
@@ -188,6 +188,7 @@ class Menus {
         const $total = make('div', 'facts');
         const $kinds = make('div', 'kinds-of-things');
         const work = () => {
+            this.game.prizes = [];
             this.dive.unload();
             this.game.takeEvents();
             this.game.save();
@@ -219,7 +220,8 @@ class Menus {
         const count = kept.reduce((sum, one) => sum + one.count, 0);
         const $coins = countOf('sell', `+${coins}`, 'Coins for what is sold');
         const $count = countOf('keep', count, 'Things to keep');
-        $total.replaceChildren($coins, $count);
+        const $prizes = this.game.prizes.map(({ name, earned }) => countOf(name, `+${earned}`, `Paid for the ${name}`));
+        $total.replaceChildren(...$prizes, $coins, $count);
         this.snap();
     }
 
@@ -424,14 +426,13 @@ class Menus {
         }
     }
 
-    /** One pip for every level of the gear, the bought ones lit. The pack that has room for the core shows it. */
+    /** One pip for every level of the gear, the bought ones lit. */
     pipsOf(name) {
         const $pips = make('span', 'pips');
         GEAR[name].values.slice(1).forEach((value, index) => {
             const $pip = make('i');
             $pip.classList.toggle('on', index < this.dive.gear[name]);
             $pips.append($pip);
-            if(name === 'pack' && value === FINDS.core.slots) $pips.append(Icons.img('core'));
         });
         return $pips;
     }

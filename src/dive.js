@@ -14,16 +14,16 @@ const TREASURES = [
     { name: 'idol',    value: 100 },
     { name: 'crown',   value: 150 }
 ];
-const STATION_REACH = { left: 3, right: 3 };        // tiles beside the middle where a station can be used
+const STATION_REACH = { left: 2, right: 2 };        // tiles beside the middle where a station can be used
 // the camp on the grass: tiles from the mine mouth, and what it takes for each to be there
 const STATIONS = {
     // the forge: the stall, the smith and the hearth
-    shop:   { at: 10,  isOpen: () => true, reach: { left: 5, right: 12.5 } },
-    board:  { at: 27,  isOpen: dive => dive.earned >= 200 },
+    shop:   { at: 5,   isOpen: () => true, reach: { left: 3, right: 7.5 } },
+    board:  { at: 16,  isOpen: dive => dive.earned >= 200 },
     // between the hole and the forge, where everybody comes past
-    lift:   { at: 0,   isOpen: dive => dive.gear.lift > 0 },
-    museum: { at: -13, isOpen: dive => dive.museum.length > 0 || dive.hasWon },
-    house:  { at: -21, isOpen: dive => dive.dives > 0 }
+    lift:   { at: -1,  isOpen: dive => dive.gear.lift > 0 },
+    museum: { at: -10, isOpen: dive => dive.museum.length > 0 || dive.hasWon },
+    house:  { at: -15, isOpen: dive => dive.dives > 0 }
 };
 // air a second, on the move and at rest; layers and finds add theirs. choke: s without air for a heart
 const AIR_USE = {
@@ -55,6 +55,7 @@ class Dive {
         this.bag = null;                 // { x, y, pack }: what was left where you fell
         this.carried = [];               // on the way up: { treasure, index }, the core as treasure 'core'
         this.museum = [];                // treasures on the shelf of the camp
+        this.trophies = this.cave.things.filter(({ kind }) => kind === 'treasure').map(({ treasure }) => treasure);
         this.earned = 0;                 // all coins the camp has paid
         this.hearts = HEARTS;
         this.air = this.maxAir;
@@ -138,6 +139,7 @@ class Dive {
         this.given.clear();
         this.healed.clear();
         this.traded.clear();
+        this.cave.moveMoles(this.dives);
         this.hazards.reset();
         this.regrow();
         this.tell('dive', { number: this.dives });
@@ -318,10 +320,8 @@ class Dive {
             this.tell('treasure', thing);
         }
         else if(thing.kind === 'core') {
-            if(this.room < FINDS.core.slots) {
-                this.tellFull(thing, index);
-                return;
-            }
+            if(!this.isCoreOpen) return;
+            if(this.room < FINDS.core.slots) return;
             this.gone.add(index);
             this.carried.push({ treasure: 'core', index });
             this.tell('heart', thing);
@@ -367,18 +367,10 @@ class Dive {
 
     /** Ores jump into the pack by themselves, as long as there is room. */
     take(thing, index) {
-        if(this.room < FINDS[thing.ore].slots) {
-            this.tellFull(thing, index);
-            return;
-        }
+        if(this.room < FINDS[thing.ore].slots) return;
         this.gone.add(index);
         this.pack.push(Dive.item(thing.ore));
         this.tell('ore', thing);
-    }
-
-    tellFull(thing, index) {
-        if(this.fullAt !== index) this.tell('full', thing);
-        this.fullAt = index;
     }
 
     openBag() {
@@ -408,6 +400,21 @@ class Dive {
 
     get hasCore() {
         return this.carried.some(({ treasure }) => treasure === 'core');
+    }
+
+    /** A treasure counts as found from the moment you carry it; when you faint on the way up, it is lost again. */
+    hasFound(treasure) {
+        return this.museum.includes(treasure) || this.carried.some(one => one.treasure === treasure);
+    }
+
+    /** The lock of the core opens once every treasure of the cave is found. */
+    get isCoreOpen() {
+        return this.trophies.every(treasure => this.hasFound(treasure));
+    }
+
+    /** The treasures on the way up, each with what the camp will pay for it. */
+    get prizes() {
+        return this.carried.filter(({ treasure }) => treasure !== 'core').map(({ treasure }) => TREASURES[treasure]);
     }
 
     get room() {
@@ -816,8 +823,8 @@ class Dive {
     }
 
     /** A save of an older kind of cave cannot go on: its seed gives a new cave. */
-    static unpack({ content, seed, ...saved }) {
-        const dive = new Dive(seed);
+    static unpack({ content, seed, ...saved }, cave) {
+        const dive = new Dive(seed, cave);
         if(content === CONTENT) dive.goOn(saved);
         return dive;
     }
@@ -841,6 +848,7 @@ class Dive {
             value = 1 - value;
         }
         this.seen.fill(value, cell);
+        if(this.dives > 0) this.cave.moveMoles(this.dives);
         for(const room of this.openRooms) this.cave.openHollow(this.cave.sealed[room]);
         for(const line of this.lines) this.hang(line);
         this.putDiver(at);

@@ -78,6 +78,17 @@ main {
     height: calc(var(--cave-px, var(--px)) * var(--view-height));
     image-rendering: pixelated;
     touch-action: none;
+    will-change: translate;
+}
+/* the diver moves by pixels of the screen, not of the cave */
+#diver {
+    position: absolute;
+    display: block;
+    width: calc(var(--cave-px, var(--px)) * var(--body-width));
+    height: calc(var(--cave-px, var(--px)) * var(--body-height));
+    image-rendering: pixelated;
+    pointer-events: none;
+    will-change: translate;
 }
 #signs {
     position: absolute;
@@ -196,13 +207,6 @@ kbd {
     z-index: 4;
     top: 0;
     left: 0;
-    pointer-events: none;
-}
-.carried {
-    position: fixed;
-    z-index: 5;
-    translate: -50% -50%;
-    scale: 1.5;
     pointer-events: none;
 }
 /* #endregion */
@@ -352,7 +356,7 @@ kbd {
     background: color-mix(in srgb, color-mix(in srgb, var(--color) 40%, var(--ink)) 65%, transparent) padding-box;
 }
 #pack [data-place] {
-    cursor: grab;
+    cursor: pointer;
 }
 #pack [data-place]:hover {
     background: color-mix(in srgb, var(--color) 48%, var(--ink)) padding-box;
@@ -441,9 +445,6 @@ kbd {
 }
 #card-line {
     gap: calc(var(--px) * 3) calc(var(--px) * 8);
-}
-#card-top {
-    cursor: grab;
 }
 #card-numbers {
     gap: calc(var(--px) * 6);
@@ -604,6 +605,7 @@ kbd {
     width: calc(var(--px) * 50);
     height: calc(var(--px) * 50);
     margin-right: auto;
+    margin-left: calc(var(--px) * 10);
     border-radius: 50%;
     background: var(--veil);
     box-shadow: 0 0 0 var(--px) var(--rock-light);
@@ -618,14 +620,12 @@ kbd {
 #touch button {
     display: grid;
     place-items: center;
-    width: calc(var(--px) * 26);
+    width: calc(var(--px) * 32);
     height: calc(var(--px) * 32);
     padding: 0;
+    border-radius: calc(var(--px) * 6);
     background: var(--veil);
     box-shadow: inset 0 0 0 var(--px) var(--rock-light);
-}
-#touch #touch-jump {
-    width: calc(var(--px) * 38);
 }
 #touch-rope.off .icon {
     opacity: 0.35;
@@ -683,7 +683,8 @@ kbd {
     max-width: calc(100% - var(--edge) * 2);
     padding: calc(var(--px) * 7) calc(var(--px) * 8);
 }
-#menu h1 {
+#menu h1,
+#opening h1 {
     color: var(--light);
     font-size: calc(var(--px) * 20);
     line-height: 1;
@@ -720,8 +721,8 @@ kbd {
     max-width: calc(var(--px) * 170);
 }
 .core {
-    width: calc(var(--px) * 16);
-    height: calc(var(--px) * 18);
+    width: calc(var(--px) * 10);
+    height: calc(var(--px) * 11);
     background: var(--sheet) calc(var(--px) * var(--core-x) * -1) 0 no-repeat;
     background-size: calc(var(--px) * var(--sheet-w)) calc(var(--px) * var(--sheet-h));
     image-rendering: pixelated;
@@ -763,6 +764,39 @@ input[type="range"]::-moz-range-thumb {
 }
 input[type="range"]:focus-visible {
     outline: var(--px) solid var(--light);
+}
+/* #endregion */
+
+/* #region [Opening] */
+/* over everything until the first cave is there */
+#opening {
+    /* the same size before the game has measured the window and after */
+    --px: 3px;
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: calc(var(--px) * 7);
+    background: var(--ink);
+    font-size: calc(var(--px) * 10);
+}
+#opening p {
+    color: var(--muted);
+}
+#opening-bar {
+    width: calc(var(--px) * 100);
+    height: calc(var(--px) * 6);
+    background: var(--dark);
+    box-shadow: 0 0 0 var(--px) var(--rock-light);
+}
+#opening-bar i {
+    display: block;
+    width: calc(var(--px) * var(--fill, 0));
+    height: 100%;
+    background: var(--copper);
+    box-shadow: inset 0 var(--px) var(--light);
 }
 /* #endregion */
 

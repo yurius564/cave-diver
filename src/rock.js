@@ -2,10 +2,20 @@
  *  open places are. */
 
 class Rock {
+    static pictures = new WeakMap();       // cave -> its rock as one picture
+
+    static pictureOf(cave) {
+        if(!Rock.pictures.has(cave)) runAll(new Rock(cave).painting());
+        return Rock.pictures.get(cave);
+    }
+
     constructor(cave) {
         this.cave = cave;
         this.width = cave.width * CELL;
         this.height = cave.height * CELL;
+        // the zones meet in a slow wave: tiles up or down for each column of pixels
+        this.waves = Array.from({ length: this.width }, (none, x) => Math.sin(x / 23) * 1.4 + Math.sin(x / 61) * 2);
+        this.stones = new Map();           // block -> where its stone begins, or null
     }
 
     static noise(x, y, seed) {
@@ -21,45 +31,64 @@ class Rock {
         return [1, 3, 5].map(at => parseInt(color.slice(at, at + 2), 16));
     }
 
-    /** The whole cavern as one picture. */
-    paint() {
+    /** Makes the picture of the whole cavern; each step tells how much is done, 0 to 1. */
+    *painting() {
         const $rock = document.createElement('canvas');
         $rock.width = this.width;
         $rock.height = this.height;
-        const ctx = $rock.getContext('2d');
+        yield* this.fill($rock);
+        // a phone that needs its memory may empty the picture: then it is painted again
+        $rock.addEventListener('contextrestored', () => runAll(this.fill($rock)));
+        Rock.pictures.set(this.cave, $rock);
+    }
+
+    /** Row by row. */
+    *fill($rock) {
+        const ctx = brushOf($rock);
         const image = ctx.createImageData(this.width, this.height);
         const known = new Map();
         for(let y = 0; y < this.height; y++) {
-            for(let x = 0; x < this.width; x++) {
-                const color = this.colorAt(x, y);
-                if(!known.has(color)) known.set(color, Rock.channels(color));
-                const [red, green, blue] = known.get(color);
-                const at = (y * this.width + x) * 4;
-                image.data[at] = red;
-                image.data[at + 1] = green;
-                image.data[at + 2] = blue;
-                image.data[at + 3] = 255;
-            }
+            this.paintRow(image.data, y, known);
+            yield y / this.height;
         }
         ctx.putImageData(image, 0, 0);
-        return $rock;
+    }
+
+    paintRow(data, y, known) {
+        for(let x = 0; x < this.width; x++) {
+            const color = this.colorAt(x, y);
+            if(!known.has(color)) known.set(color, Rock.channels(color));
+            const [red, green, blue] = known.get(color);
+            const at = (y * this.width + x) * 4;
+            data[at] = red;
+            data[at + 1] = green;
+            data[at + 2] = blue;
+            data[at + 3] = 255;
+        }
     }
 
     colorAt(x, y) {
         const { cave } = this;
         const column = Math.floor(x / CELL);
         const row = Math.floor(y / CELL);
-        // the zones meet in a slow wave
-        const wave = Math.sin(x / 23) * 1.4 + Math.sin(x / 61) * 2;
-        const zone = Rock.zoneAt(row + wave);
+        const zone = Rock.zoneAt(row + this.waves[x]);
         const cell = row * cave.width + column;
         if(cave.rooms.has(cell)) return Rock.brickColor(x, y, zone.far, zone.back);
-        if(cave.walls.has(cell)) return Rock.brickColor(x, y, zone.edge, zone.stone);
+        if(cave.walls.has(cell)) return this.wallColor(zone, x, y, column, row);
         if(!cave.isSolid(column, row)) return this.openColor(zone, x, y, row);
         if(row === CAVE.surface && !cave.isSolid(column, row - 1)) return Rock.grassColor(x, y % CELL, zone.rock);
         const inside = { x: x % CELL, y: y % CELL };
         const isOpen = (dx, dy) => !cave.isSolid(column + dx, row + dy);
-        return Rock.flatColor(zone, x, y, inside, isOpen);
+        return this.flatColor(zone, x, y, inside, isOpen);
+    }
+
+    /** The wall of a vault; where the tunnel comes in it is open, with a stone laid over the way in. */
+    wallColor(zone, x, y, column, row) {
+        const { cave } = this;
+        if(!cave.isSolid(column, row)) return Rock.brickColor(x, y, zone.far, zone.back);
+        const isOverWay = !cave.isSolid(column, row + 1) && cave.walls.has((row + 1) * cave.width + column);
+        if(isOverWay && y % CELL >= CELL - 3) return zone.moss;
+        return Rock.brickColor(x, y, zone.edge, zone.stone);
     }
 
     openColor(zone, x, y, row) {
@@ -68,7 +97,7 @@ class Rock {
     }
 
     //#region [Flat]
-    static flatColor(zone, x, y, inside, isOpen) {
+    flatColor(zone, x, y, inside, isOpen) {
         if(isOpen(0, -1)) {
             const row = Math.floor(y / CELL);
             const hang = 2 + Math.floor(Rock.noise(Math.floor(x / 2), row, 5) * 3);
@@ -78,7 +107,7 @@ class Rock {
         const isLeftEnd = isOpen(-1, 0) && inside.x === 0;
         const isRightEnd = isOpen(1, 0) && inside.x === CELL - 1;
         if(isLeftEnd || isRightEnd) return zone.edge;
-        return Rock.isStone(x, y) ? zone.stone : zone.rock;
+        return this.isStone(x, y) ? zone.stone : zone.rock;
     }
     //#endregion
 
@@ -99,14 +128,23 @@ class Rock {
     }
 
     /** A few wide stones in the rock, each in a block of its own. */
-    static isStone(x, y) {
-        const block = { x: Math.floor(x / 24), y: Math.floor(y / 14) };
-        if(Rock.noise(block.x, block.y, 8) > 0.42) return false;
-        const left = 2 + Math.floor(Rock.noise(block.x, block.y, 2) * 8);
+    isStone(x, y) {
+        const left = this.stoneIn(Math.floor(x / 24), Math.floor(y / 14));
+        if(left === null) return false;
         const at = { x: x % 24 - left, y: y % 14 - 4 };
         const isInside = at.x >= 0 && at.x < 11 && at.y >= 0 && at.y < 5;
         const isCorner = (at.x === 0 || at.x === 10) && (at.y === 0 || at.y === 4);
         return isInside && !isCorner;
+    }
+
+    /** How far from the left of a block its stone begins; null: no stone. */
+    stoneIn(column, row) {
+        const block = row * this.width + column;
+        if(!this.stones.has(block)) {
+            const isEmpty = Rock.noise(column, row, 8) > 0.42;
+            this.stones.set(block, isEmpty ? null : 2 + Math.floor(Rock.noise(column, row, 2) * 8));
+        }
+        return this.stones.get(block);
     }
 
     static skyColor(x, y) {

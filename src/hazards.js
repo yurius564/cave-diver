@@ -111,6 +111,7 @@ class Hazards {
     indexDangers() {
         const near = new Map();
         this.cave.dangers.forEach((danger, index) => {
+            if(danger.height === 0) return;
             const deep = danger.hollow ? PIT.deep : 0;
             for(let row = danger.y - 3; row <= danger.y + danger.height + deep + 2; row++) {
                 if(!near.has(row)) near.set(row, []);

@@ -54,6 +54,7 @@ test('the core comes back after a faint, and can be fetched with the needed gear
         Object.assign(dive.gear, NEEDED);
         dive.rest();
         assert.ok(game.canFetchCore(dive), `seed ${seed}`);
+        dive.museum = [...dive.trophies];
         dive.putDiver(dive.cave.things[dive.cave.coreAt]);
         dive.pass(0.01);
         assert.ok(dive.hasCore);
