@@ -3,7 +3,7 @@
 class Pictures {
     static SOURCE = 'assets/art/art.png';
     static SHEET = 'cave';
-    static WIDTH = 1600;
+    static WIDTH = 1728;
     static LETTERS = '0123456789+-/';
     static FONT = '10px "Pixel 5x7"';
     static LINE = 12;            // pixels of a row of letters

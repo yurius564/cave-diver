@@ -39,6 +39,8 @@ const VEIL = 0.16;
 // hang lower on a ladder, so that the head shows
 const TALL_PACKS = ['ironPack', 'slabPack', 'corePack', 'compassPack', 'idolPack', 'crownPack'];
 const HURT_TIME = 280;                              // ms the hurt pose shows
+const ROLL_STEPS = 6;                               // quarters of a turn in a roll out of a fall
+const FLIP = { speed: 75 };                         // pixels a second up, and down again, between which a jump turns over
 const FAINTING = { time: 1400, dim: 0.75 };             // ms you lie where you fell, and how much light goes meanwhile
 const MOLE_STEPS = [0, 0, 0, 1, 0, 0, 0, 1, 2];     // a mole sniffs, and blinks now and then
 const FIND_STEPS = [0, 0, 0, 0, 1, 2];              // frames of a find that moves: mostly still
@@ -775,20 +777,22 @@ class CaveView {
         }
         const { facing, state } = body;
         this.last = { x, y, facing };
-        const [name, frame] = this.poseOf(body);
+        const pack = this.packLook();
+        const [pose, frame] = this.poseOf(body);
+        const isCurled = pose === 'roll' && pack !== null;
+        const name = isCurled ? pack.replace('Pack', 'Roll') : pose;
         const { w, h } = ART[name];
         const isOnRope = state === 'climb' && body.hold?.kind === 'rope';
         const sway = isOnRope ? this.swayOf(Math.floor(x / CELL), body.tile.y) : 0;
         const place = { x: x - w / 2 + sway, y: y - h };
-        // seen from behind the pack covers the back, from the side the back covers the pack
-        if(state !== 'climb') this.drawPack(name, frame, place, isFlipped);
+        // curled up, the pack is a part of the sprite; seen from behind it covers the back, from the side the back covers the pack
+        const isApart = pack !== null && pose !== 'roll';
+        if(isApart && state !== 'climb') this.drawPack(pack, pose, frame, place, isFlipped);
         this.sprite(name, place.x, place.y, { frame, isFlipped });
-        if(state === 'climb') this.drawPack(name, frame, place, isFlipped);
+        if(isApart && state === 'climb') this.drawPack(pack, pose, frame, place, isFlipped);
     }
 
-    drawPack(pose, frame, place, isFlipped) {
-        const pack = this.packLook();
-        if(!pack) return;
+    drawPack(pack, pose, frame, place, isFlipped) {
         const { w } = ART[pack];
         const isLow = pose === 'stand' && frame === 1;
         const offsets = {
@@ -826,14 +830,23 @@ class CaveView {
         }, FAINTING.time);
     }
 
+    /** The third jump in rhythm turns over once around its highest point, but not with a slab on the back. */
+    static airPose(diver) {
+        const turn = (diver.vy + FLIP.speed) / (2 * FLIP.speed);
+        const isTurning = diver.chain.isLast && !diver.isLow && turn > 0 && turn < 1;
+        if(isTurning) return ['roll', Math.floor(turn * ART.roll.frames)];
+        return ['air', diver.vy < 40 ? 0 : 1];
+    }
+
     poseOf(diver) {
         const pace = Math.floor(this.now / 95);
         const isFree = diver.state === 'stand' || diver.state === 'air';
         if(isFree && this.now < this.hurtUntil) return ['hurt', 0];
+        if(diver.roll.isOn) return ['roll', Math.floor(diver.roll.part * ROLL_STEPS) % ART.roll.frames];
         switch(diver.state) {
             case 'climb': return ['climb', Math.abs(this.dive.climbing ?? 0) > 0 ? 1 + pace % 2 : 0];
             case 'swim': return ['swim', Math.floor(this.now / 260) % 2];
-            case 'air': return ['air', diver.vy < 40 ? 0 : 1];
+            case 'air': return CaveView.airPose(diver);
         }
         if(Math.abs(diver.vx) > 12) return ['stand', [2, 3, 4, 3][pace % 4]];
         return ['stand', Math.floor(this.now / 560) % 2];

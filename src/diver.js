@@ -1,4 +1,4 @@
-/** The body: walking, jumping, climbing, hanging, swimming and falling. In pixels and seconds, 8 pixels a tile. */
+/** The body: walking, jumping, rolling, climbing, hanging, swimming and falling. In pixels and seconds, 8 pixels a tile. */
 
 const CELL = 8;
 const BODY = { width: 6, height: 8 };
@@ -6,7 +6,7 @@ const PACE = {
     walk: 74, run: 900, gravity: 430, fall: 300, jump: 158, cut: 0.45,
     climb: 52, swim: 56, float: 26, waterDrag: 5, leap: 168,
     still: 4,                                          // pixels a second that count as standing still
-    lowJump: 134, lowLeap: 134, sink: 60, hop: 100,     // with a slab; with iron: down, and up from a lake floor
+    lowJump: 134.8, lowLeap: 134, sink: 60, hop: 100,     // with a slab; with iron: down, and up from a lake floor
     camp: { walk: 0.65, jump: 0.79 }                    // parts of it on the grass, where everything is close together
 };
 const GRACE = { edge: 0.09, press: 0.12 };       // s: a jump just after the edge, or just before landing
@@ -35,6 +35,8 @@ class Diver {
         this.jumpedOff = null;     // the column of the climb it jumped off, until it may be taken again
         this.isLettingGo = false;  // dropped off a climb: down takes none until it was let go once
         this.pull = 0;             // pixels a second a whirl pulls down
+        this.chain = new JumpChain();
+        this.roll = new Roll();
         this.events = [];
     }
 
@@ -125,7 +127,8 @@ class Diver {
     update(dt, keys) {
         const before = { x: this.x, y: this.y };
         this.sincePress = keys.pressed ? 0 : this.sincePress + dt;
-        if(keys.x !== 0) this.facing = keys.x;
+        this.countMoves(dt);
+        if(keys.x !== 0 && !this.roll.isOn) this.facing = keys.x;
         if(this.state !== 'climb' && this.wantsHold(keys) && this.grab(keys)) this.state = 'climb';
         if(this.state === 'climb') this.climbOn(dt, keys);
         else if(this.isInWater) this.swimOn(dt, keys);
@@ -133,6 +136,12 @@ class Diver {
         if(this.state !== 'air') this.footing = this.y;
         const way = Math.abs(this.x - before.x) + Math.abs(this.y - before.y);
         this.isMoving = way > PACE.still * dt;
+    }
+
+    countMoves(dt) {
+        this.chain.update(this.state !== 'air', dt);
+        this.roll.update(dt);
+        if(this.state !== 'stand') this.roll.stop();
     }
 
     get isLow() {
@@ -143,6 +152,21 @@ class Diver {
     get push() {
         const push = this.isLow ? PACE.lowJump : PACE.jump * (1 + this.boots * 0.06);
         return this.isAtCamp ? push * PACE.camp.jump : push;
+    }
+
+    /** Off the ground: in rhythm every jump is higher, with a slab only a little. */
+    jump() {
+        const factor = this.chain.jump(Math.abs(this.vx) / this.walkPace, this.isLow);
+        this.vy = -this.push * factor;
+        this.sincePress = 9;
+        this.sinceGround = 9;
+        this.roll.stop();
+        this.events.push({ type: 'jump', step: this.chain.step });
+    }
+
+    /** tiles: from the highest place; drop: from where the feet last held on. A jump on level ground is not hard. */
+    isHardLanding(tiles, drop) {
+        return drop >= this.roll.least - 0.05 || this.harmOf(tiles) > 0;
     }
 
     /** Up and down take a ladder or rope, nothing else does. */
@@ -249,13 +273,11 @@ class Diver {
         this.sinceGround = wasOnGround ? 0 : this.sinceGround + dt;
         const goal = keys.x * this.walkPace + (wasOnGround ? 0 : this.wind);
         const pull = PACE.run * dt * (wasOnGround ? this.grip : 0.6);
-        this.vx += Math.max(-pull, Math.min(pull, goal - this.vx));
-        if(this.sincePress < GRACE.press && this.sinceGround < GRACE.edge) {
-            this.vy = -this.push;
-            this.sincePress = 9;
-            this.sinceGround = 9;
-            this.events.push({ type: 'jump' });
-        }
+        if(this.roll.isOn) this.vx = this.roll.speed;
+        else this.vx += Math.max(-pull, Math.min(pull, goal - this.vx));
+        const isPressed = this.sincePress < GRACE.press;
+        const isByGround = this.sinceGround < GRACE.edge;
+        if(isPressed && isByGround && this.roll.isLeavable) this.jump();
         // letting go early makes a small jump
         if(this.vy < 0 && !keys.jump) this.vy += PACE.gravity * PACE.cut * dt * 2;
         if(this.isLifted && !wasOnGround) this.riseBy(dt, keys);
@@ -292,6 +314,7 @@ class Diver {
             if(!isUp && keys.y <= 0) this.vy = Math.max(0, this.vy);
             if(keys.jump) {
                 this.vy = this.isLow ? -PACE.lowLeap : -PACE.leap;
+                this.sincePress = 9;
                 this.events.push({ type: 'jump' });
             }
         }
@@ -373,8 +396,18 @@ class Diver {
         this.state = 'stand';
         this.fallFrom = this.y;
         if(wasOnGround) return;
-        const harm = this.harmOf(tiles);
-        this.events.push({ type: 'land', tiles, drop: this.drop, harm });
+        const isRoll = this.rollsOut(tiles);
+        const harm = isRoll ? 0 : this.harmOf(tiles);
+        this.events.push({ type: 'land', tiles, drop: this.drop, harm, isRoll });
+    }
+
+    /** Jump pressed just before the ground: the roll takes the fall. */
+    rollsOut(tiles) {
+        const isInTime = this.sincePress < this.roll.press;
+        if(!isInTime || !this.isHardLanding(tiles, this.drop)) return false;
+        this.sincePress = 9;
+        this.roll.start(this.vx, this.facing, this.walkPace);
+        return true;
     }
 
     /** Deep water takes a fall, shallow water a part of it. */
