@@ -78,17 +78,20 @@ class Themes {
     /** Calls the idea of the layer for every wanted cell. Whatever it draws shows in open cells only: the rock and,
      *  for what shines, places nobody has seen lie in front of it. */
     each(ideas, isWanted = () => true) {
-        const { cave, ctx } = this.view;
+        const { cave } = this.view;
         if(FX.strength === 0 || !this.hasIdeaInView(ideas)) return;
         const isInside = (x, y) => x >= 0 && x < cave.width && y > CAVE.surface + 1 && y < cave.height;
-        ctx.save();
-        ctx.clip(this.openCells((x, y) => isInside(x, y) && isWanted(x, y)));
+        this.isShown = (x, y) => isInside(x, y) && !cave.isSolid(x, y) && isWanted(x, y);
         this.eachAround((x, y) => {
             if(!isInside(x, y)) return;
             const index = Cave.layerIndexAt(y);
             ideas[LAYERS[index].name]?.call(this, x, y, ZONES[index]);
         });
-        ctx.restore();
+        this.layer.alpha = 1;
+    }
+
+    get layer() {
+        return this.view.layer;
     }
 
     /** Whether a layer that shows has one of these ideas. */
@@ -125,30 +128,27 @@ class Themes {
         }
     }
 
-    /** The wanted open cells in view as one shape: neighbours in a row are one box, which is quicker to cut out. */
-    openCells(isWanted) {
-        const { cave } = this.view;
-        const shape = new Path2D();
-        let box = null;
-        const close = () => {
-            if(box) shape.rect(box.x * CELL, box.y * CELL, box.width * CELL, CELL);
-            box = null;
-        };
-        this.view.eachCell((x, y) => {
-            const isOpen = isWanted(x, y) && !cave.isSolid(x, y);
-            if(!isOpen || box?.y !== y) close();
-            if(!isOpen) return;
-            box ??= { x, y, width: 0 };
-            box.width++;
-        });
-        close();
-        return shape;
+    /** A box, as far as it lies in cells that are shown: one piece for each column of cells it crosses. */
+    dot(color, x, y, width = 1, height = 1) {
+        const lastColumn = Math.floor((x + width - 1) / CELL);
+        for(let column = Math.floor(x / CELL); column <= lastColumn; column++) {
+            const left = Math.max(x, column * CELL);
+            const right = Math.min(x + width, (column + 1) * CELL);
+            this.strip(color, column, left, right - left, y, y + height);
+        }
     }
 
-    dot(color, x, y, width = 1, height = 1) {
-        const { ctx } = this.view;
-        ctx.fillStyle = color;
-        ctx.fillRect(x, y, width, height);
+    /** Cells under each other that are shown make one box. */
+    strip(color, column, left, width, top, bottom) {
+        let from = null;
+        for(let y = top; y < bottom; y = (Math.floor(y / CELL) + 1) * CELL) {
+            const isShown = this.isShown(column, Math.floor(y / CELL));
+            if(isShown) from ??= y;
+            if(isShown || from === null) continue;
+            this.layer.box(color, left, from, width, y - from);
+            from = null;
+        }
+        if(from !== null) this.layer.box(color, left, from, width, bottom - from);
     }
 
     /** Two thin roots under a ceiling; only their tips move. */
@@ -167,26 +167,28 @@ class Themes {
 
     /** Short lines of light on the wall over a lake. */
     glint(x, y, zone) {
-        const { cave, ctx } = this.view;
+        const { layer } = this;
+        const { cave } = this.view;
         if(cave.isSolid(x, y) || cave.isWater(x, y)) return;
         const isOverWater = [1, 2, 3].some(down => cave.isWater(x, y + down));
         if(!isOverWater || !this.has(x, y, THEME.lakes)) return;
         const seed = Rock.noise(x, y, 4);
         const slide = Math.round(Math.sin(this.now / 1100 + seed * 9) * 3);
-        ctx.globalAlpha = 0.4;
+        layer.alpha = 0.4;
         this.dot(zone.moss, x * CELL + 2 + slide, y * CELL + Math.floor(seed * CELL), 4);
-        ctx.globalAlpha = 1;
+        layer.alpha = 1;
     }
 
     /** Layers of stone, pressed together. */
     band(x, y, zone) {
-        const { cave, ctx } = this.view;
+        const { layer } = this;
+        const { cave } = this.view;
         if(cave.isSolid(x, y) || cave.isWater(x, y) || !this.has(Math.floor(x / 4), y, THEME.narrows)) return;
         const top = y * CELL + 2 + Math.floor(Rock.noise(1, y, 6) * 4);
         const bend = Math.round(Math.sin(x / 5));
-        ctx.globalAlpha = 0.35;
+        layer.alpha = 0.35;
         this.dot(zone.edge, x * CELL, top + bend, CELL);
-        ctx.globalAlpha = 1;
+        layer.alpha = 1;
     }
 
     /** Reeds along the floors, all bent the same way by the draft. */
@@ -283,22 +285,23 @@ class Themes {
 
     /** Bad air: a thin haze that lies on the floors, and a few specks. */
     gas(x, y, zone) {
-        const { cave, ctx } = this.view;
+        const { layer } = this;
+        const { cave } = this.view;
         if(cave.isSolid(x, y) || cave.isWater(x, y)) return;
         const isFloor = cave.isSolid(x, y + 1);
         const drift = Math.floor(this.now / 700);
-        ctx.globalAlpha = 0.3;
+        layer.alpha = 0.3;
         if(isFloor && this.has(Math.floor((x + drift) / 3), y, THEME.haze)) {
             this.dot(zone.moss, x * CELL, y * CELL + 4, CELL);
             this.dot(zone.moss, x * CELL, y * CELL + 6, CELL);
         }
-        ctx.globalAlpha = 0.5;
+        layer.alpha = 0.5;
         if(this.has(x, y, THEME.specks, 3)) {
             const seed = Rock.noise(x, y, 5);
             const rise = Math.floor((this.now / 1000 * (3 + seed * 4) + seed * CELL) % CELL);
             this.dot(zone.moss, x * CELL + Math.floor(seed * CELL), y * CELL + CELL - 1 - rise);
         }
-        ctx.globalAlpha = 1;
+        layer.alpha = 1;
     }
 
     /** Open tiles of the same layer from here on, up (-1) or down (1), as far as anybody asks. Vaults stay as they
@@ -336,19 +339,19 @@ class Themes {
     /** A thread from the ceiling with a light at its end that breathes slowly. */
     thread(x, y, zone) {
         if(!this.isUnderRock(x, y) || !this.has(x, y, THEME.threads, 12)) return;
-        const { ctx } = this.view;
+        const { layer } = this;
         const seed = Rock.noise(x, y, 13);
         const long = Math.min(8 + Math.floor(seed * 26), this.openFrom(x, y, 1) * CELL - 14);
         if(long < 6) return;
         const left = x * CELL + 1 + Math.floor(Rock.noise(x, y, 14) * 6);
         const top = y * CELL;
         const breath = (Math.sin(this.now / 1500 + seed * 50) + 1) / 2;
-        ctx.globalAlpha = 0.55;
+        layer.alpha = 0.55;
         this.dot(zone.edge, left, top, 1, long);
         for(let bead = 5; bead < long; bead += 6) this.dot(zone.moss, left, top + bead);
-        ctx.globalAlpha = 0.12 + Math.round(breath * 3) / 3 * 0.18;
+        layer.alpha = 0.12 + Math.round(breath * 3) / 3 * 0.18;
         this.dot(zone.moss, left - 1, top + long - 1, 3, 4);
-        ctx.globalAlpha = 1;
+        layer.alpha = 1;
         this.dot(zone.moss, left, top + long, 1, 2);
     }
 
@@ -422,11 +425,12 @@ class Themes {
 
     /** Points of lichen; each goes out for a while now and then. */
     lichen(x, y, zone) {
-        const { cave, ctx } = this.view;
+        const { layer } = this;
+        const { cave } = this.view;
         if(cave.isSolid(x, y) || cave.isWater(x, y) || !this.has(x, y, THEME.dark)) return;
         const seed = Rock.noise(x, y, 7);
         const isOut = Math.sin(this.now / 1600 + seed * 40) < -0.4;
-        ctx.globalAlpha = isOut ? 0.3 : 0.8;
+        layer.alpha = isOut ? 0.3 : 0.8;
         const left = x * CELL + 1 + Math.floor(seed * 5);
         const top = y * CELL + 2 + Math.floor(Rock.noise(x, y, 8) * 4);
         this.dot(zone.moss, left, top);
@@ -436,18 +440,19 @@ class Themes {
     /** Cracks first: the pillars stand in front of them. */
     glow(x, y, zone) {
         this.crack(x, y, zone);
-        this.view.ctx.globalAlpha = 1;
+        this.layer.alpha = 1;
         this.basalt(x, y, zone);
     }
 
     /** A crack with a glow that comes and goes slowly. */
     crack(x, y, zone) {
-        const { cave, ctx } = this.view;
+        const { layer } = this;
+        const { cave } = this.view;
         const isFree = [-1, 0, 1].every(down => !cave.isSolid(x, y + down) && !cave.isWater(x, y + down));
         if(!isFree || !this.has(x, y, THEME.ember)) return;
         const seed = Rock.noise(x, y, 7);
         const glow = (Math.sin(this.now / 1300 + seed * 30) + 1) / 2;
-        ctx.globalAlpha = 0.35 + Math.round(glow * 3) / 3 * 0.45;
+        layer.alpha = 0.35 + Math.round(glow * 3) / 3 * 0.45;
         const [left, top] = [x * CELL, y * CELL + 1];
         const isTurned = seed < 0.5;
         [2, 3, 3, 4, 3, 4].forEach((step, row) => {

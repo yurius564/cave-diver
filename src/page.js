@@ -2,11 +2,6 @@
 
 const $ = id => document.getElementById(id);
 
-/** Where to draw on a canvas. The pictures are small and change all the time: the processor draws them, so that the
- *  game never has to wait for the graphics part of a phone. */
-function brushOf($canvas) {
-    return $canvas.getContext('2d', { willReadFrequently: true });
-}
 
 /** An element with a class and children (elements or text). */
 function make(tag, name = '', ...children) {

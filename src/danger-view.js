@@ -18,25 +18,29 @@ class DangerView {
         this.view = view;
     }
 
-    get ctx() {
-        return this.view.ctx;
+    get layer() {
+        return this.view.layer;
     }
 
     /** A new cave, or one that goes on. */
     show(dive) {
         this.dive = dive;
         this.cave = dive.cave;
-        this.rock = new Rock(dive.cave);
+
         this.holes = new Set();              // columns of thin floors that are gone in the picture of the rock
         this.doors = new Map([...dive.openRooms].map(room => [room, -Infinity]));
         this.veins = this.findVeins();
+    }
+
+    /** Before anything is drawn: rock that broke or opened, for its picture and for the light. */
+    patch() {
+        if(this.dive !== this.view.dive) this.show(this.view.dive);
         this.patchFloors();
+        this.openDoors();
     }
 
     /** Everything, over the things of the cave and behind the diver. */
     draw() {
-        if(this.dive !== this.view.dive) this.show(this.view.dive);
-        this.patchFloors();
         this.drawVeins();
         this.drawLifts();
         this.drawDoors();
@@ -97,16 +101,14 @@ class DangerView {
 
     /** The far side of a ring is dark and lies higher, the near side is light; both have a gap that runs round. */
     ring(middle, y, half, turn) {
-        const { ctx } = this;
+        const { layer } = this;
         const round = half * 4;
         for(let at = -half; at < half; at++) {
             const bend = Math.abs(at) > half * 0.7 ? 0 : 1;
             const isGapFar = (at + half + turn * 2) % round < WHIRL.gap;
             const isGapNear = (round - (at + half) + turn * 2) % round < WHIRL.gap;
-            ctx.fillStyle = ZONES[1].rock;
-            if(!isGapFar) ctx.fillRect(middle + at, y - bend, 1, 1);
-            ctx.fillStyle = WATER.top;
-            if(!isGapNear) ctx.fillRect(middle + at, y + bend, 1, bend + 1);
+            if(!isGapFar) layer.box(ZONES[1].rock, middle + at, y - bend);
+            if(!isGapNear) layer.box(WATER.top, middle + at, y + bend, 1, bend + 1);
         }
     }
     //#endregion
@@ -163,23 +165,22 @@ class DangerView {
     }
 
     gustLines({ x, y, width, height, side }) {
-        const { ctx, view } = this;
+        const { layer, view } = this;
         const { apart, long, gap, speed, opacity } = GUST_LINES;
         const from = x * CELL;
         const wide = width * CELL;
-        ctx.fillStyle = WIND_COLOR;
-        ctx.globalAlpha = opacity;
+        layer.alpha = opacity;
         for(let row = 3; row < height * CELL; row += apart) {
             const start = Math.floor(view.idle * speed + row * 11) % gap;
             for(let way = start - gap; way < wide; way += gap) this.gustLine(from, wide, side, way, long, y * CELL + row);
         }
-        ctx.globalAlpha = 1;
+        layer.alpha = 1;
     }
 
     gustLine(from, wide, side, way, long, y) {
         for(let step = Math.max(0, way); step < Math.min(wide, way + long); step++) {
             const x = side > 0 ? from + step : from + wide - 1 - step;
-            if(this.isOpen(x, y)) this.ctx.fillRect(x, y, 1, 1);
+            if(this.isOpen(x, y)) this.layer.box(WIND_COLOR, x, y);
         }
     }
     //#endregion
@@ -187,21 +188,21 @@ class DangerView {
     //#region [What helps]
     /** Wind that carries up: short lines that rise through the shaft. */
     drawLifts() {
-        const { ctx, view, cave } = this;
+        const { layer, view, cave } = this;
         const { long, gap, speed, columns } = LIFT_LINES;
         const shift = Math.floor(view.idle * speed);
-        ctx.fillStyle = WIND_COLOR;
-        ctx.globalAlpha = 0.35 + FX.strength / 2;
+        layer.alpha = 0.35 + FX.strength / 2;
         view.eachCell((x, y) => {
             if(cave.rising[y * cave.width + x] !== 1) return;
             for(const column of columns) {
                 const own = x * 13 + column * 5;
                 for(let row = 0; row < CELL; row++) {
-                    if((y * CELL + row + shift + own) % gap < long) ctx.fillRect(x * CELL + column, y * CELL + row, 1, 1);
+                    const isLine = (y * CELL + row + shift + own) % gap < long;
+                    if(isLine) layer.box(WIND_COLOR, x * CELL + column, y * CELL + row);
                 }
             }
         });
-        ctx.globalAlpha = 1;
+        layer.alpha = 1;
     }
 
     drawHelps() {
@@ -222,15 +223,20 @@ class DangerView {
         return 1 - (dive.given.get(index) ?? 0) / all;
     }
 
+    openDoors() {
+        const { dive, cave, view } = this;
+        for(const room of dive.openRooms) {
+            if(this.doors.has(room)) continue;
+            this.doors.set(room, view.now);
+            view.light.remeasure(cave.sealed[room].cells);
+        }
+    }
+
     /** A door sinks into the floor once its lever was pulled. */
     drawDoors() {
         const { dive, cave, view } = this;
-        cave.sealed.forEach(({ door, cells }, room) => {
+        cave.sealed.forEach(({ door }, room) => {
             const isOpened = dive.openRooms.has(room);
-            if(isOpened && !this.doors.has(room)) {
-                this.doors.set(room, view.now);
-                this.relight(cells);
-            }
             if(!this.isNear({ x: door.x, y: door.y - 2, width: 1, height: 3 })) return;
             const isSinking = isOpened && view.now - this.doors.get(room) < DOOR_TIME;
             this.stand('door', door.x, door.y, { frame: isSinking ? 1 : Number(isOpened) * 2 });
@@ -250,17 +256,17 @@ class DangerView {
 
     /** Specks of the ore in the rock under it: they stay when the ore is gone. */
     drawVeins() {
-        const { ctx } = this;
+        const { layer } = this;
         for(const { x, y, ore } of this.veins) {
             const isSeen = this.isNear({ x, y, width: 1, height: 1 });
             if(!isSeen || !this.cave.isSolid(x, y + 1)) continue;
             const left = x * CELL;
             const top = (y + 1) * CELL;
-            ctx.fillStyle = ORE_COLORS[ore];
-            ctx.fillRect(left - 2, top + 4, 3, 1);
-            ctx.fillRect(left + 1, top + 5, 4, 1);
-            ctx.fillRect(left + 5, top + 4, 4, 1);
-            ctx.fillRect(left + 3, top + 7, 2, 1);
+            const color = ORE_COLORS[ore];
+            layer.box(color, left - 2, top + 4, 3);
+            layer.box(color, left + 1, top + 5, 4);
+            layer.box(color, left + 5, top + 4, 4);
+            layer.box(color, left + 3, top + 7, 2);
         }
     }
     //#endregion
@@ -275,62 +281,9 @@ class DangerView {
         if(changed.length === 0) return;
         this.holes = new Set(dive.hazards.broken);
         const cells = changed.flatMap(cell => [cell + cave.width, cell + 2 * cave.width]);
-        for(const cell of cells) this.repaint(cell % cave.width, Math.floor(cell / cave.width));
-        this.relight(cells);
-    }
-
-    /** A tile and the ones around it, whose edges change with it. */
-    repaint(column, row) {
-        const ctx = brushOf(this.view.$rock);
-        for(let y = (row - 1) * CELL; y < (row + 2) * CELL; y++) {
-            for(let x = (column - 1) * CELL; x < (column + 2) * CELL; x++) {
-                ctx.fillStyle = this.rock.colorAt(x, y);
-                ctx.fillRect(x, y, 1, 1);
-            }
-        }
-    }
-
-    /** The light knows which places are open from when the cave was shown: it measures around these cells again. */
-    relight(cells) {
-        const { cave } = this;
-        const { light } = this.view;
-        const spots = this.tilesAround(cells, Math.ceil(WALL.deep / CELL) + 1);
-        for(const { x, y } of spots) light.shores[y * cave.width + x] = light.isShore(x, y) ? 1 : 0;
-        for(const { x, y } of spots) {
-            this.measure(light, x, y);
-            light.settle(x, y);
-        }
-        // lamps look again at what they can reach
-        light.depths.clear();
-        light.eye = null;
-    }
-
-    /** Every tile that lies so near to one of these cells, once. */
-    tilesAround(cells, reach) {
-        const { cave } = this;
-        const spots = new Map();
-        for(const cell of cells) {
-            const column = cell % cave.width;
-            const row = Math.floor(cell / cave.width);
-            for(let y = row - reach; y <= row + reach; y++) {
-                for(let x = column - reach; x <= column + reach; x++) {
-                    const isInside = x >= 0 && x < cave.width && y >= 0 && y < cave.height;
-                    if(isInside) spots.set(y * cave.width + x, { x, y });
-                }
-            }
-        }
-        return [...spots.values()];
-    }
-
-    measure(light, column, row) {
-        if(this.cave.isSolid(column, row)) {
-            light.measureTile(column, row, light.shoresNear(column, row));
-            return;
-        }
-        for(let y = row * CELL; y < (row + 1) * CELL; y++) {
-            const from = y * light.width + column * CELL;
-            light.deep.fill(0, from, from + CELL);
-        }
+        const { rock, renderer, light } = this.view;
+        for(const cell of cells) rock.repaint(renderer, cell % cave.width, Math.floor(cell / cave.width));
+        light.remeasure(cells);
     }
     //#endregion
 }

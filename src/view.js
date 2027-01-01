@@ -1,6 +1,8 @@
-/** Draws the cavern around the diver: rock once, the rest every frame, as flat silhouettes under the rings of the lamp. */
+/** Draws the cavern around the diver with Beyond, as flat silhouettes under the rings of the lamp. The layers of the cave
+ *  go into a small picture, a pixel for each of the cave (a `View` of the engine). The window shows that picture large, and
+ *  over it the diver and the signs, which have pixels of their own. */
 
-// drawn pixels in the window (`View.resize`), and how many it should show at least
+// drawn pixels in the window (`CaveView.resize`), and how many it should show at least
 const VIEW = { width: 320, height: 180, least: { width: 400, height: 200 } };
 const ZONES = LOOK.zones;
 
@@ -27,9 +29,9 @@ const PILE = {
 };
 // the sign over the lock of the core, in pixels: how far apart the trophies are, their foot line, and how dim a found one is
 const LOCK = { apart: 11, edge: 4, height: 19, row: 10, over: 4, dim: 0.5 };
-const FIGURE = { width: 32, height: 28, above: 20 }; // the canvas of the diver, and how much of it is over the feet
+
 const CALM_TIME = 0.1;                              // seconds until a diver who stops stands on the pixels of the cave
-const MARGIN = 2;                                   // pixels around the window: so far the picture slides before a new one
+const MARGIN = 2;                                   // pixels around the window: so far the camera goes before a new picture
 const PAINT_PAUSE = 1 / 60;                         // seconds from one picture of the cave to the next
 const PAINT_SLACK = 0.001;                          // seconds a screen of 60 pictures may be early
 const DEEP_WATER = 0.55;
@@ -46,11 +48,14 @@ const ORE_COLORS = {
     core: '#ff9a4a', glass: '#f2a0c8', cork: '#c08a58', ice: '#a8dcff', iron: '#8a93a8', pearl: '#b8e08a', slab: '#a89a80',
     moss: '#7cc85c', geode: '#c050c8', ember: '#d0603a', lode: '#4fb8e6'
 };
-// a plain block for everything that has no drawing yet
-const BLOCK = { w: 8, h: 8, frames: 1 };
-const BLOCK_COLORS = { ...ORE_COLORS, bell: '#d8fbf2', lever: '#e0aa6a' };
+// the layers of the cave and those of the window, from the back to the front
+const PARTS = {
+    cave: ['wall', 'decoration', 'cave', 'veil', 'dark', 'shining'],
+    window: ['picture', 'diver', 'signs']
+};
+const NOWHERE = -1e6;                               // where the camera of the window looks: the cave is not there
 
-class View {
+class CaveView {
     // both in whole drawn pixels
     static POP = [
         { transform: 'translateY(calc(var(--px) * -2))', easing: 'steps(1)' },
@@ -63,24 +68,26 @@ class View {
         { transform: 'none' }
     ];
 
-    constructor($cvn, $diver, $signs) {
-        this.$cvn = $cvn;
-        this.ctx = brushOf($cvn);
-        this.$diver = $diver;
-        this.$diver.width = FIGURE.width;
-        this.$diver.height = FIGURE.height;
-        this.$diver.style.setProperty('--body-width', FIGURE.width);
-        this.$diver.style.setProperty('--body-height', FIGURE.height);
-        this.sheet = new Image();
-        this.sheet.src = 'assets/art/art.png';
-        this.light = new Light(this);
+    /** @param {Scene} scene the scene of the engine that shows the cave */
+    constructor(scene) {
+        this.scene = scene;
+        this.engine = scene.engine;
+        this.renderer = this.engine.renderer;
+        this.layers = {};
+        for(const name of PARTS.cave) this.layers[name] = scene.add(new Layer());
+        for(const name of PARTS.window) this.layers[name] = scene.add(new Layer({ isOnScreen: true }));
+        scene.camera.position.set(NOWHERE, 0);
+        this.layer = this.layers.cave;       // the one that is drawn on right now
+        this.light = new CaveLight(this, this.renderer);
+        this.covers = new Map();
+        this.sharp = new WeakSet();
         this.bits = [];
         this.labels = [];
         this.isMapOpen = false;
         this.themes = new Themes(this);
-        this.dangers = typeof DangerView === 'function' ? new DangerView(this) : null;
+        this.dangers = new DangerView(this);
         this.under = 0;          // pixels the view may go below the cave: a phone has its card there
-        this.signs = new Signs(this, $signs);
+        this.signs = new Signs(this, this.layers.signs);
         this.unpainted = 0;      // seconds since the cave was drawn
         this.isStale = true;     // nothing is drawn yet, or nothing that still fits
         this.near = 0;           // how close the camera is, 0 to 1
@@ -95,24 +102,41 @@ class View {
         this.isStale = true;
         VIEW.width = width;
         VIEW.height = height;
-        this.$cvn.width = width;
-        this.$cvn.height = height;
-        this.$cvn.style.setProperty('--view-width', width);
-        this.$cvn.style.setProperty('--view-height', height);
-        this.light.resize(width, height);
     }
 
-    /** The window in its own pixels, and the pixels of the interface: at the camp the cave has the same. */
+    /** The window in its own pixels, and the pixels of the interface: at the camp the cave has the same. For the engine a
+     *  unit of the window is a pixel of the screen. */
     fit(width, height, pixel) {
         this.window = { width, height };
         this.pixel = pixel;
-        this.signs.resize(Math.ceil(width / pixel), Math.ceil(height / pixel));
+        this.renderer.h = Math.round(height * CaveView.screen);
+        this.signs.resize(Math.ceil(width / pixel), Math.ceil(height / pixel), pixel * CaveView.screen);
+        this.makePicture();
         this.setNear(this.isNear ? 1 : 0);
+    }
+
+    /** As large as the camp needs it: the cave, where the camera is closer, takes a part of it. */
+    makePicture() {
+        this.small?.remove();
+        const { width, height } = this.sizeAt(this.pixels.camp);
+        this.small = this.scene.view({ size: [width, height], camera: new Camera2D() });
+    }
+
+    /** One pixel more than the window needs, because the camera stands between two of them as well, and the margins. */
+    sizeAt(cavePixel) {
+        const more = 1 + 2 * MARGIN;
+        const { width, height } = this.window;
+        return { width: Math.ceil(width / cavePixel) + more, height: Math.ceil(height / cavePixel) + more };
+    }
+
+    /** Pixels of the screen for one of the page. */
+    static get screen() {
+        return window.devicePixelRatio || 1;
     }
 
     /** Pixels of the window for one of the camp, and for one of the cave near the diver: whole pixels of the screen. */
     get pixels() {
-        const screen = window.devicePixelRatio || 1;
+        const { screen } = CaveView;
         const own = Math.round(this.pixel * screen);
         const camp = Math.max(own + 1, Math.floor(own * ZOOM.camp));
         const cave = Math.max(camp + 1, Math.floor(own * ZOOM.cave));
@@ -140,17 +164,16 @@ class View {
         this.eased = near * near * (3 - 2 * near);
         const { camp, cave } = this.pixels;
         this.cavePixel = camp + (cave - camp) * this.eased;
-        const { width, height } = this.window;
-        for(const $layer of [this.$cvn, this.$diver]) $layer.style.setProperty('--cave-px', `${this.cavePixel}px`);
-        // one more than the window needs: the picture slides between two pixels of the cave as well
-        const more = 1 + 2 * MARGIN;
-        this.resize(Math.ceil(width / this.cavePixel) + more, Math.ceil(height / this.cavePixel) + more);
+        const { width, height } = this.sizeAt(this.cavePixel);
+        this.resize(width, height);
     }
 
     show(dive) {
+        this.rock?.unload(this.renderer);
         this.dive = dive;
         this.cave = dive.cave;
-        this.$rock = Rock.pictureOf(dive.cave);
+        this.rock = Rock.of(dive.cave);
+        this.rock.load(this.renderer);
         this.light.show(dive);
         this.bits = [];
         this.labels = [];
@@ -164,6 +187,12 @@ class View {
         this.isMoving = false;
         this.loose = 0;
         this.placeDiver(0);
+    }
+
+    /** The graphics card lost its textures. */
+    reload() {
+        this.rock?.load(this.renderer);
+        this.isStale = true;
     }
 
     /** The clock ticks 60 times a second, and many screens draw more often: the diver is shown on the way of the last
@@ -196,19 +225,44 @@ class View {
         const wide = width / this.cavePixel;
         const high = height / this.cavePixel;
         const covered = this.under * this.pixel / this.cavePixel;
-        const lowest = this.$rock.height - VIEW.height + Math.round(covered);
+        const lowest = this.rock.height - VIEW.height + Math.round(covered);
         const atCamp = (high - covered) * STAND.camp;
         const stand = atCamp + (high * STAND.cave - atCamp) * this.eased;
         this.camera = {
-            x: Math.max(0, Math.min(this.$rock.width - VIEW.width, this.at.x - wide / 2)),
+            x: Math.max(0, Math.min(this.rock.width - VIEW.width, this.at.x - wide / 2)),
             y: Math.min(lowest, this.at.y - stand)
         };
+    }
+
+    /** The nearest place in the cave that is a whole pixel of the screen. */
+    onScreen(length) {
+        const zoom = this.cavePixel * CaveView.screen;
+        return Math.round(length * zoom) / zoom;
     }
 
     /** The picture begins at a whole pixel a little before the camera. */
     placePicture() {
         this.left = Math.max(0, Math.floor(this.camera.x) - MARGIN);
         this.top = Math.floor(this.camera.y) - MARGIN;
+        const { size: [width, height], camera } = this.small;
+        camera.position.set(this.left + width / 2, -(this.top + height / 2));
+    }
+
+    /** A layer of the window that shows a piece of the cave: its pixels lie where the camera sees them. */
+    drawInWindow(name, aside, work) {
+        const { layer } = this.drawOn(name, () => {});
+        layer.size = this.cavePixel * CaveView.screen;
+        layer.shift = {
+            x: this.onScreen(aside.x) - this.onScreen(this.camera.x),
+            y: this.onScreen(aside.y) - this.onScreen(this.camera.y)
+        };
+        work(layer);
+    }
+
+    drawPicture(layer) {
+        const { left, top } = this;
+        const { texture } = this.small;
+        layer.picture(texture, left, top, { x: 0, y: 0, w: VIEW.width, h: VIEW.height });
     }
 
     isPaintDue() {
@@ -218,16 +272,10 @@ class View {
         return this.isStale || !isInTime || !isInside(slid.x) || !isInside(slid.y);
     }
 
-    /** Puts a canvas whose corner is at this place of the cave into the window, on a whole pixel of the screen. */
-    slide($layer, x, y) {
-        const screen = window.devicePixelRatio || 1;
-        const onScreen = length => Math.round(length * this.cavePixel * screen) / screen;
-        $layer.style.translate = `${onScreen(x - this.camera.x)}px ${onScreen(y - this.camera.y)}px`;
-    }
 
     //#region [Frame]
-    /** The camera and the diver move with every picture of the screen. The cave itself is most of the work and is drawn
-     *  60 times a second, also where a screen shows twice as many pictures. */
+    /** The camera and the diver move with every picture of the screen. The layers of the cave are most of the work and are
+     *  made 60 times a second, also where a screen shows twice as many pictures. */
     draw(now, seconds) {
         this.now = now;
         // the clock of everything that only sways, glows or flickers
@@ -237,44 +285,75 @@ class View {
         this.placeDiver(seconds);
         this.follow(seconds);
         this.placeCamera();
-        if(this.isPaintDue()) {
+        this.small.enabled = this.isPaintDue();
+        if(this.small.enabled) {
             this.placePicture();
             this.paint(this.unpainted);
             this.unpainted = Math.max(0, Math.min(PAINT_PAUSE, this.unpainted - PAINT_PAUSE));
             this.isStale = false;
         }
-        this.slide(this.$cvn, this.left, this.top);
-        this.slide(this.$diver, this.spot.x - FIGURE.width / 2, this.spot.y - FIGURE.above);
+        const aside = { x: this.spot.x - this.foot.x, y: this.spot.y - this.foot.y };
+        this.drawInWindow('picture', { x: 0, y: 0 }, layer => this.drawPicture(layer));
+        this.drawInWindow('diver', aside, layer => this.drawBody(layer));
+        // no steps of its own: the game counts them, and here it is only drawn
+        this.engine.step(0);
+        while(this.sharpen()) this.engine.step(0);
+    }
+
+    /** The engine shows pictures of a view smoothed, here every pixel stays a square. It has two of them in turn: true when
+     *  the one that was just drawn is new, so that nobody sees it smoothed. */
+    sharpen() {
+        const { gl: picture } = this.small.texture;
+        if(!picture || this.sharp.has(picture)) return false;
+        const { gl } = this.renderer;
+        gl.bindTexture(gl.TEXTURE_2D, picture);
+        for(const filter of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, filter, gl.NEAREST);
+        this.sharp.add(picture);
+        return true;
+    }
+
+    /** Everything drawn in `work` goes on this layer, which starts empty. */
+    drawOn(name, work) {
+        this.layer = this.layers[name];
+        this.layer.clear();
+        work();
+        return this;
     }
 
     /** seconds: since the picture before. */
     paint(seconds) {
-        const { ctx } = this;
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.imageSmoothingEnabled = false;
-        ctx.fillStyle = INK;
-        ctx.fillRect(0, 0, VIEW.width, VIEW.height);
-        // at the camp the view shows more sky than the picture of the cave has
-        const above = Math.max(0, -this.top);
-        const rows = VIEW.height - above;
-        ctx.fillStyle = LOOK.sky[0];
-        ctx.fillRect(0, 0, VIEW.width, above);
-        ctx.drawImage(this.$rock, this.left, this.top + above, VIEW.width, rows, 0, above, VIEW.width, rows);
-        ctx.translate(-this.left, -this.top);
-        this.themes.drawBehind();
-        this.drawClimbs();
-        this.drawWater(DEEP_WATER);
-        this.drawThings();
-        this.dangers?.draw();
-        this.drawWater(VEIL);
-        this.drawLock();
-        this.light.draw(ctx);
-        this.drawBody();
-        this.themes.drawShining();
-        this.drawBits(seconds);
-        this.drawLabels();
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        // first: it paints floors that broke anew, and the light needs them
+        this.dangers.patch();
+        this.light.paint();
+        this.drawOn('wall', () => this.drawWall());
+        this.drawOn('decoration', () => this.themes.drawBehind());
+        this.drawOn('cave', () => {
+            this.drawClimbs();
+            this.drawWater(DEEP_WATER);
+            this.drawThings();
+            this.dangers.draw();
+        });
+        this.drawOn('veil', () => {
+            this.drawWater(VEIL);
+            this.drawLock();
+        });
+        this.drawOn('dark', () => this.light.cover(this.layer));
+        this.drawOn('shining', () => {
+            this.themes.drawShining();
+            this.drawBits(seconds);
+            this.drawLabels();
+            this.layer.solid(this.left, this.top, VIEW.width, VIEW.height);
+        });
         this.signs.draw();
+    }
+
+    /** At the camp the view shows more sky than the picture of the cave has. */
+    drawWall() {
+        const { left, top, rock, layer } = this;
+        if(top < 0) layer.box(LOOK.sky[0], left, top, VIEW.width, -top);
+        const from = Math.max(0, top);
+        const part = { x: left, y: from, w: VIEW.width, h: Math.min(rock.height, top + VIEW.height) - from };
+        layer.picture(rock.texture, left, from, part);
     }
 
     /** The view rests while the diver moves near its middle. */
@@ -291,44 +370,16 @@ class View {
         if(Math.hypot(x - this.at.x, y - this.at.y) > 200) this.at = { x, y };
     }
 
-    /** Every tile of the picture, or of a part of it. */
-    eachCell(visit, { left, top, width, height } = { left: this.left, top: this.top, ...VIEW }) {
-        const first = { x: Math.floor(left / CELL), y: Math.floor(top / CELL) };
-        for(let y = first.y; y <= first.y + height / CELL + 1; y++) {
-            for(let x = first.x; x <= first.x + width / CELL + 1; x++) visit(x, y);
+    /** Every tile of the picture. */
+    eachCell(visit) {
+        const first = { x: Math.floor(this.left / CELL), y: Math.floor(this.top / CELL) };
+        for(let y = first.y; y <= first.y + VIEW.height / CELL + 1; y++) {
+            for(let x = first.x; x <= first.x + VIEW.width / CELL + 1; x++) visit(x, y);
         }
     }
 
-    /** The place of a drawing on the sheet, or the size of a block. */
-    artOf(name) {
-        return ART[name] ?? BLOCK;
-    }
-
-    /** The icon of a layer, or a block in its color. */
-    layerIcon(index) {
-        const { name } = LAYERS[index];
-        if(ICONS[name]) return Icons.canvas(name);
-        const $block = document.createElement('canvas');
-        $block.width = BLOCK.w;
-        $block.height = BLOCK.h;
-        const ctx = $block.getContext('2d');
-        ctx.fillStyle = ZONES[index].edge;
-        ctx.fillRect(1, 1, BLOCK.w - 2, BLOCK.h - 2);
-        return $block;
-    }
-
-    sprite(name, x, y, { frame = 0, isFlipped = false } = {}) {
-        const part = this.artOf(name);
-        if(part === BLOCK) {
-            this.ctx.fillStyle = BLOCK_COLORS[name] ?? '#ffffff';
-            this.ctx.fillRect(Math.round(x) + 1, Math.round(y) + 1, BLOCK.w - 2, BLOCK.h - 1);
-            return;
-        }
-        this.ctx.save();
-        this.ctx.translate(Math.round(x) + (isFlipped ? part.w : 0), Math.round(y));
-        if(isFlipped) this.ctx.scale(-1, 1);
-        this.ctx.drawImage(this.sheet, part.x + frame * part.w, part.y, part.w, part.h, 0, 0, part.w, part.h);
-        this.ctx.restore();
+    sprite(name, x, y, options) {
+        this.layer.sprite(name, x, y, options);
     }
     //#endregion
 
@@ -363,7 +414,7 @@ class View {
 
     /** What can be made right now is lit, the rest is dark; what has all its levels is no longer on the stall. */
     drawWares(left, top) {
-        const { ctx, dive } = this;
+        const { layer, dive } = this;
         [...Object.keys(GEAR), 'rope'].forEach((name, index) => {
             const isRope = name === 'rope';
             if(!isRope && dive.stepOf(name) === null) return;
@@ -372,10 +423,10 @@ class View {
             const column = index % STALL.columns;
             const shelf = top + STALL.shelves[Math.floor(index / STALL.columns)];
             const x = left + STALL.first + column * STALL.apart;
-            ctx.globalAlpha = canMake ? 1 : STALL.dark;
+            layer.alpha = canMake ? 1 : STALL.dark;
             this.sprite(good, x, shelf - ART[good].h);
         });
-        ctx.globalAlpha = 1;
+        layer.alpha = 1;
     }
 
     drawBuilding(name, x, ground) {
@@ -407,36 +458,30 @@ class View {
 
     /** A flat plank, the light side on top. */
     plank(left, top, width, height, color = WOOD.main) {
-        const { ctx } = this;
-        ctx.fillStyle = color;
-        ctx.fillRect(left, top, width, height);
-        ctx.fillStyle = WOOD.light;
-        ctx.fillRect(left, top, width, 1);
+        this.layer.box(color, left, top, width, height);
+        this.layer.box(WOOD.light, left, top, width, 1);
     }
 
     /** A board on two legs with the layers you have seen, and your deepest point. */
     drawBoard(x, ground) {
-        const { ctx, dive } = this;
+        const { layer, dive } = this;
         const board = { left: x - 6, top: ground - 18, width: 12, height: LAYERS.length + 2 };
         this.plank(x - 5, ground - 7, 1, 7, WOOD.dark);
         this.plank(x + 4, ground - 7, 1, 7, WOOD.dark);
         this.plank(board.left - 1, board.top - 1, board.width + 2, board.height + 2, WOOD.main);
-        ctx.fillStyle = '#ffe6b0';
-        ctx.fillRect(board.left, board.top, board.width, board.height);
-        LAYERS.forEach((layer, index) => {
+        layer.box('#ffe6b0', board.left, board.top, board.width, board.height);
+        ZONES.forEach(({ edge }, index) => {
             const isSeen = index <= dive.layersSeen;
-            ctx.fillStyle = isSeen ? ZONES[index].edge : '#e0c896';
-            ctx.fillRect(board.left + 2, board.top + 1 + index, board.width - 4, 1);
+            layer.box(isSeen ? edge : '#e0c896', board.left + 2, board.top + 1 + index, board.width - 4, 1);
         });
         const rows = LAYERS.length;
         const deepest = Math.min(rows - 1, Math.floor(dive.deepest / CAVE.height * rows));
-        ctx.fillStyle = '#ee5a52';
-        ctx.fillRect(board.left + 1, board.top + 1 + deepest, board.width - 2, 1);
+        layer.box('#ee5a52', board.left + 1, board.top + 1 + deepest, board.width - 2, 1);
     }
 
     /** Shelves with a place for every treasure and the core; empty places stay dark. */
     drawMuseum(x, ground) {
-        const { ctx, dive } = this;
+        const { dive } = this;
         const left = x - 18;
         const width = 36;
         this.plank(left, ground - 23, 1, 23, WOOD.dark);
@@ -450,8 +495,7 @@ class View {
             const isThere = item === 'core' ? dive.hasWon : dive.museum.includes(item);
             const shelf = slot % 2 === 0 ? ground - 12 : ground - 2;
             if(!isThere) {
-                ctx.fillStyle = '#6b3f3333';
-                ctx.fillRect(middle - 3, shelf - 6, 6, 6);
+                this.layer.box('#6b3f3333', middle - 3, shelf - 6, 6, 6);
                 return;
             }
             const name = item === 'core' ? 'core' : `${TREASURES[item].name}Find`;
@@ -473,7 +517,7 @@ class View {
 
     //#region [Ladders, ropes, water]
     drawClimbs() {
-        const { ctx, cave } = this;
+        const { layer, cave } = this;
         this.eachCell((x, y) => {
             const kind = cave.climbAt(x, y);
             if(!kind) return;
@@ -482,17 +526,11 @@ class View {
                 return;
             }
             const [left, top] = [x * CELL, y * CELL];
-            ctx.fillStyle = WOOD.dark;
-            ctx.fillRect(left, top, 8, 8);
-            ctx.clearRect(left, top, 0, 0);
-            ctx.drawImage(this.$rock, left + 2, top, 4, 8, left + 2, top, 4, 8);
-            ctx.fillStyle = WOOD.light;
-            ctx.fillRect(left, top, 1, 8);
-            ctx.fillRect(left + 6, top, 1, 8);
-            for(const step of [1, 5]) {
-                ctx.fillStyle = WOOD.main;
-                ctx.fillRect(left + 1, top + step, 6, 1);
+            for(const side of [0, 6]) {
+                layer.box(WOOD.light, left + side, top, 1, CELL);
+                layer.box(WOOD.dark, left + side + 1, top, 1, CELL);
             }
+            for(const step of [1, 5]) layer.box(WOOD.main, left + 1, top + step, 6, 1);
         });
     }
 
@@ -508,37 +546,38 @@ class View {
     }
 
     drawRope(x, y) {
+        const { layer } = this;
         const sway = this.swayOf(x, y);
         const left = Math.round(x * CELL + 3 + sway);
         const isTop = this.cave.climbAt(x, y - 1) !== 'rope';
         const isEnd = this.cave.climbAt(x, y + 1) !== 'rope';
         for(let row = 0; row < CELL; row++) {
-            this.ctx.fillStyle = (row + y) % 3 === 0 ? WOOD.main : WOOD.light;
-            this.ctx.fillRect(left, y * CELL + row, 2, 1);
+            const color = (row + y) % 3 === 0 ? WOOD.main : WOOD.light;
+            layer.box(color, left, y * CELL + row, 2, 1);
         }
-        this.ctx.fillStyle = '#a9b5d6';
-        if(isTop) this.ctx.fillRect(left - 2, y * CELL, 6, 2);
-        this.ctx.fillStyle = WOOD.light;
-        if(isEnd) this.ctx.fillRect(left - 1, y * CELL + 6, 4, 2);
+        if(isTop) layer.box('#a9b5d6', left - 2, y * CELL, 6, 2);
+        if(isEnd) layer.box(WOOD.light, left - 1, y * CELL + 6, 4, 2);
     }
 
     /** Once behind the things, and once as a thin veil over them, so that they keep their colors. */
-    drawWater(alpha, area = undefined) {
-        const { ctx, cave } = this;
+    drawWater(alpha) {
+        const { layer, cave } = this;
         this.eachCell((x, y) => {
             if(!cave.isWater(x, y)) return;
             const [left, top] = [x * CELL, y * CELL];
-            ctx.globalAlpha = alpha;
-            ctx.fillStyle = WATER.main;
-            ctx.fillRect(left, top, CELL, CELL);
-            ctx.globalAlpha = 1;
+            layer.alpha = alpha;
+            layer.box(WATER.main, left, top, CELL, CELL);
+            layer.alpha = 1;
             if(cave.isWater(x, y - 1)) return;
             for(let column = 0; column < CELL; column++) {
-                const wave = Math.round(Math.sin((left + column) * 0.35 + this.idle / 380) * 0.8);
-                ctx.fillStyle = WATER.top;
-                ctx.fillRect(left + column, top + wave, 1, 1);
+                layer.box(WATER.top, left + column, top + this.waveAt(left + column));
             }
-        }, area);
+        });
+    }
+
+    /** How many pixels the water line is lower or higher here. */
+    waveAt(x) {
+        return Math.round(Math.sin(x * 0.35 + this.idle / 380) * 0.8);
     }
     //#endregion
 
@@ -571,7 +610,7 @@ class View {
             }
             if(thing.kind === 'camp') this.drawFireAir(index, x, y);
             const [name, frame] = this.lookOf(thing, index);
-            const { w, h } = this.artOf(name);
+            const { w, h } = ART[name];
             if(thing.kind === 'ore') this.drawLip(thing.y, x, y);
             this.sprite(name, x - w / 2, y - h, { frame });
         });
@@ -597,7 +636,7 @@ class View {
 
     /** The lock on the core, and over it every trophy that opens it: what is found has a check, the rest a cross. */
     drawLock() {
-        const { ctx, dive, cave } = this;
+        const { layer, dive, cave } = this;
         const { core, lock, found, missing } = ART;
         const at = cave.things.findIndex(({ kind }) => kind === 'core');
         const x = (cave.things[at].x + 0.5) * CELL;
@@ -607,18 +646,16 @@ class View {
         const width = dive.trophies.length * LOCK.apart + LOCK.edge;
         const left = Math.round(x - width / 2);
         const top = y - core.h - LOCK.over - LOCK.height;
-        ctx.fillStyle = LOOK.panel.fill;
-        ctx.fillRect(left, top, width, LOCK.height);
-        ctx.fillStyle = LOOK.panel.line;
-        ctx.fillRect(left, top, width, 1);
+        layer.box(LOOK.panel.fill, left, top, width, LOCK.height);
+        layer.box(LOOK.panel.line, left, top, width, 1);
         dive.trophies.forEach((treasure, place) => {
             const isFound = dive.hasFound(treasure);
             const name = `${TREASURES[treasure].name}Find`;
             const { w, h } = ART[name];
             const middle = left + LOCK.edge / 2 + (place + 0.5) * LOCK.apart;
-            ctx.globalAlpha = isFound ? LOCK.dim : 1;
+            layer.alpha = isFound ? LOCK.dim : 1;
             this.sprite(name, middle - w / 2, top + LOCK.row - h);
-            ctx.globalAlpha = 1;
+            layer.alpha = 1;
             const mark = isFound ? found : missing;
             this.sprite(isFound ? 'found' : 'missing', middle - mark.w / 2, top + LOCK.row + 2);
         });
@@ -626,16 +663,14 @@ class View {
 
     /** What it wants, an arrow, what it gives. */
     drawOffer(x, y) {
-        const { ctx } = this;
+        const { layer } = this;
         const left = Math.round(x) - 15;
         const top = y - 11;
-        ctx.fillStyle = LOOK.panel.fill;
-        ctx.fillRect(left, top, 30, 11);
-        ctx.fillStyle = LOOK.panel.line;
-        ctx.fillRect(left, top, 30, 1);
+        layer.box(LOOK.panel.fill, left, top, 30, 11);
+        layer.box(LOOK.panel.line, left, top, 30, 1);
         this.sprite(MOLE.wants, left + 2, top + 3);
-        const $next = Icons.canvas('next');
-        ctx.drawImage($next, left + 15 - Math.floor($next.width / 2), top + 6 - Math.floor($next.height / 2));
+        const { w, h } = Pictures.parts.get('icon next');
+        layer.icon('next', left + 15 - Math.floor(w / 2), top + 6 - Math.floor(h / 2));
         this.sprite(MOLE.gives, left + 20, top + 3);
     }
 
@@ -649,23 +684,19 @@ class View {
     /** Over every fire a bubble, as full as the air it can still give in this dive, and beside it a heart while it
      *  still mends one. */
     drawFireAir(index, x, y) {
-        const { ctx } = this;
+        const { layer } = this;
         const isMending = this.dive.canMend(index);
         const aside = isMending ? 4 : 0;
         const [left, top] = [Math.round(x - 3) - aside, y - 19];
-        if(isMending) ctx.drawImage(Icons.canvas('heart'), left + 7, top);
-        const $empty = Icons.canvas('airUsed');
-        const $full = Icons.canvas('air');
-        const { width, height } = $full;
-        const full = Math.round(this.airOf(index) * height);
-        ctx.drawImage($empty, left, top);
-        if(full === 0) return;
-        const from = height - full;
-        ctx.drawImage($full, 0, from, width, full, left, top + from, width, full);
+        if(isMending) layer.icon('heart', left + 7, top);
+        const { h } = Pictures.parts.get('icon air');
+        const full = Math.round(this.airOf(index) * h);
+        layer.icon('airUsed', left, top);
+        if(full > 0) layer.icon('air', left, top, h - full);
     }
 
     drawFind(name, x, y) {
-        const { w, h, frames } = this.artOf(name);
+        const { w, h, frames } = ART[name];
         const step = Math.floor(this.idle / 240 + x) % FIND_STEPS.length;
         const frame = FIND_STEPS[step] % frames;
         this.sprite(name, x - w / 2, y - h - 1, { frame });
@@ -673,19 +704,15 @@ class View {
 
     /** The rock an ore grows out of, in the colors of its layer. */
     drawLip(row, x, y) {
-        const zone = Rock.zoneAt(row);
-        this.ctx.fillStyle = zone.edge;
-        this.ctx.fillRect(x - 5, y - 1, 10, 1);
-        this.ctx.fillRect(x - 4, y - 2, 8, 1);
+        const { edge } = Rock.zoneAt(row);
+        this.layer.box(edge, x - 5, y - 1, 10, 1);
+        this.layer.box(edge, x - 4, y - 2, 8, 1);
     }
 
     /** A treasure on a low stone, bobbing a little. */
     drawTreasure(treasure, x, y) {
-        const { ctx } = this;
-        ctx.fillStyle = '#b3c0e0';
-        ctx.fillRect(Math.round(x) - 4, y - 3, 8, 1);
-        ctx.fillStyle = '#7f8db5';
-        ctx.fillRect(Math.round(x) - 4, y - 2, 8, 2);
+        this.layer.box('#b3c0e0', Math.round(x) - 4, y - 3, 8, 1);
+        this.layer.box('#7f8db5', Math.round(x) - 4, y - 2, 8, 2);
         const name = `${TREASURES[treasure].name}Find`;
         const { w, h } = ART[name];
         const bob = Math.round(Math.sin(this.idle / 300) * 1.2);
@@ -710,28 +737,35 @@ class View {
         return this.fallen ?? this.dive.diver;
     }
 
-    /** The diver on the canvas of their own, behind the same water, sign and dark as the cave around them. */
-    drawBody() {
-        const { ctx } = this;
-        const left = this.foot.x - FIGURE.width / 2;
-        const top = this.foot.y - FIGURE.above;
-        const own = brushOf(this.$diver);
-        own.setTransform(1, 0, 0, 1, 0, 0);
-        own.imageSmoothingEnabled = false;
-        own.clearRect(0, 0, FIGURE.width, FIGURE.height);
-        own.translate(-left, -top);
-        this.ctx = own;
-        this.drawDiver();
-        own.globalCompositeOperation = 'source-atop';
-        this.drawWater(VEIL, { left, top, width: FIGURE.width, height: FIGURE.height });
-        this.drawLock();
-        this.light.cover(own);
-        own.globalCompositeOperation = 'source-over';
-        this.ctx = ctx;
+    /** What lies over a pixel of the diver: the water they are in, and the dark. */
+    coverAt(x, y) {
+        const { cave, foot } = this;
+        const column = Math.floor(x / CELL);
+        const row = Math.floor(y / CELL);
+        // a foot over the rock has the light of the way beside it
+        const isRock = cave.isSolid(column, row);
+        const dark = isRock ? this.light.shadeAt(foot.x, foot.y - 1) : this.light.shadeAt(x, y);
+        const isTop = cave.isWater(column, row) && !cave.isWater(column, row - 1) && y === row * CELL + this.waveAt(x);
+        if(isTop) return this.coverOf(WATER.top, 1, dark);
+        return this.coverOf(WATER.main, cave.isWater(column, row) ? VEIL : 0, dark);
     }
 
-    drawDiver() {
+    /** Water and the dark over it as one color and how much of it there is; the same ones are made once. */
+    coverOf(water, veil, dark) {
+        const name = `${water} ${veil} ${dark}`;
+        if(!this.covers.has(name)) {
+            const amount = 1 - (1 - veil) * (1 - dark);
+            const ofWater = amount === 0 ? 0 : veil * (1 - dark) / amount;
+            const [red, green, blue] = LIGHT.color.map(value => value.toString(16).padStart(2, '0'));
+            this.covers.set(name, { color: mixed(`#${red}${green}${blue}`, water, ofWater), amount });
+        }
+        return this.covers.get(name);
+    }
+
+    /** The diver in whole pixels; their layer is moved by what is left to their real place. */
+    drawBody(layer) {
         const { body } = this;
+        layer.cover = (x, y) => this.coverAt(x, y);
         const { x, y } = this.foot;
         const isFlipped = body.facing < 0;
         if(this.fallen) {
@@ -823,8 +857,7 @@ class View {
             bit.x += bit.dx * seconds;
             bit.y += bit.dy * seconds;
             bit.dy += 190 * seconds;
-            this.ctx.fillStyle = bit.color;
-            this.ctx.fillRect(Math.round(bit.x), Math.round(bit.y), 1, 1);
+            this.layer.box(bit.color, Math.round(bit.x), Math.round(bit.y));
         }
     }
 
@@ -833,39 +866,26 @@ class View {
     }
 
     drawLabels() {
-        if(this.labels.length === 0) return;
-        const { ctx } = this;
-        ctx.font = '10px "Pixel 5x7"';
-        ctx.textAlign = 'center';
+        const { layer } = this;
         this.labels = this.labels.filter(({ start, time }) => this.now - start < time * 1000);
         for(const { text, x, y, color, start, time, icon } of this.labels) {
             const rise = Math.round((this.now - start) / 1000 / time * 8);
             const top = Math.round(y) - rise;
             if(!icon) {
-                View.write(ctx, text, Math.round(x), top, color);
+                layer.text(text, Math.round(x), top, color);
                 continue;
             }
-            const $icon = Icons.canvas(icon);
-            const width = ctx.measureText(text).width;
-            const left = Math.round(x - (width + $icon.width + 2) / 2);
-            ctx.drawImage($icon, left, top - $icon.height + 1);
-            View.write(ctx, text, Math.round(left + $icon.width + 2 + width / 2), top, color);
+            const { w, h } = Pictures.parts.get(`icon ${icon}`);
+            const width = Pictures.widthOf(text);
+            const left = Math.round(x - (width + w + 2) / 2);
+            layer.icon(icon, left, top - h + 1);
+            layer.text(text, Math.round(left + w + 2 + width / 2), top, color);
         }
     }
 
     /** A new layer: its icon and number slide down for a moment. */
     showLayer(index) {
         this.layerSign = { index, start: this.now ?? 0 };
-    }
-
-    static write(ctx, text, x, y, color) {
-        ctx.fillStyle = INK;
-        // a full ring, as around the letters of the page
-        for(const dy of [-1, 0, 1]) {
-            for(const dx of [-1, 0, 1]) ctx.fillText(text, x + dx, y + dy);
-        }
-        ctx.fillStyle = color;
-        ctx.fillText(text, x, y);
     }
 
     //#endregion

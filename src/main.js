@@ -1,3 +1,20 @@
+/** The scene of the engine: it takes the steps of the game and holds the layers of the picture. */
+class CaveScene extends Scene {
+    background = INK;
+
+    /** The steps and the pictures are asked for by the game: screens of 90 and 120 Hz show more pictures than there are
+     *  steps, and the diver is shown on the way between two of them. */
+    onEnter({ cave }) {
+        this.engine.stop();
+        window.game = new Game(cave, this);
+        opening.close();
+    }
+
+    onUpdate() {
+        game.step();
+    }
+}
+
 /** The game on the page: time, keys, what happens in the cave, the numbers in the corners, saving. */
 
 class Game {
@@ -11,12 +28,12 @@ class Game {
     static GOAL = 'Bring up the core';
     static GOAL_TIME = 7;        // s the goal stands on the screen in a new cave
     static FIRST = 63;           // the cave of the very first run: a find on each side of the start, ladder in sight
-    static MOVES = {
-        a: 'left', arrowleft: 'left',
-        d: 'right', arrowright: 'right',
-        w: 'up', arrowup: 'up',
-        s: 'down', arrowdown: 'down',
-        ' ': 'jump'
+    static KEYS = {
+        left: ['KeyA', 'ArrowLeft'],
+        right: ['KeyD', 'ArrowRight'],
+        up: ['KeyW', 'ArrowUp'],
+        down: ['KeyS', 'ArrowDown'],
+        jump: ['Space']
     };
     // keys shown once, where they are needed first
     static LESSONS = {
@@ -30,16 +47,16 @@ class Game {
     static USE_MARKS = [0.6, 1.7, 2.9];
 
     /** Starts with a cave that is dug already: the one of `firstSeed`. */
-    constructor(cave) {
+    constructor(cave, scene) {
+        this.engine = scene.engine;
         this.sounds = new Sounds();
-        this.view = new View($('cave'), $('diver'), $('signs'));
+        this.view = new CaveView(scene);
         this.menus = new Menus(this);
-        this.held = new Set();
         this.use = 0;
         this.learned = Game.savedLessons();
         this.packPanel = new PackPanel(this);
         this.thumbs = new Thumbs({
-            onJump: () => this.press('jump'),
+            onJump: () => this.jump(),
             onRope: () => this.act(),
             onMove: thumb => this.learnMove(thumb.y !== 0)
         });
@@ -185,6 +202,16 @@ class Game {
         return depth >= 2 && air / maxAir < limit ? 'tense' : 'calm';
     }
 
+    /** One step of the engine, always a sixtieth of a second. */
+    step() {
+        const keys = this.keys();
+        const { x, y } = this.body;
+        this.dive.climbing = keys.y;
+        this.dive.update(Game.STEP, keys);
+        this.way = { x: this.body.x - x, y: this.body.y - y };
+        if(this.dive.isUnder) this.facts.note(this.dive);
+    }
+
     run(seconds) {
         this.left += seconds;
         this.goalLeft = Math.max(0, this.goalLeft - seconds);
@@ -192,12 +219,7 @@ class Game {
         let steps = 0;
         while(this.left >= Game.STEP) {
             this.left -= Game.STEP;
-            const keys = this.keys();
-            const { x, y } = this.body;
-            this.dive.climbing = keys.y;
-            this.dive.update(Game.STEP, keys);
-            this.way = { x: this.body.x - x, y: this.body.y - y };
-            if(this.dive.isUnder) this.facts.note(this.dive);
+            this.engine.advance();
             steps++;
             // a dive that ends stops the clock at once
             if(isUnder && !this.dive.isUnder) this.left = 0;
@@ -246,21 +268,21 @@ class Game {
     }
 
     keys() {
-        const has = name => (this.held.has(name) ? 1 : 0);
-        const pressed = this.hasPressed ?? false;
+        const has = name => Number(Input.down(name));
+        const pressed = this.hasPressed || Input.pressed('jump');
         this.hasPressed = false;
         return {
             x: Math.sign(has('right') - has('left') + this.thumbs.x),
             y: Math.sign(has('down') - has('up') + this.thumbs.y),
-            jump: this.held.has('jump') || this.thumbs.isJumping,
-            isFlat: this.thumbs.isFlat && !this.held.has('up') && !this.held.has('down'),
+            jump: Input.down('jump') || this.thumbs.isJumping,
+            isFlat: this.thumbs.isFlat && !Input.down('up') && !Input.down('down'),
             pressed
         };
     }
 
     /** Nothing is held any more. */
     letGo() {
-        this.held.clear();
+        Input.clear();
         this.hasPressed = false;
         this.thumbs?.reset();
     }
@@ -394,9 +416,7 @@ class Game {
         this.view.showHurt();
         this.sounds.play('hurt');
         this.say(`-${amount}`, '#e08a5c', 1.1, 'heart');
-        for(const name of ['cave', 'diver']) {
-            nudge($(name), [{ filter: 'brightness(1.4)' }, { filter: 'none' }], 160);
-        }
+        nudge($('cave'), [{ filter: 'brightness(1.4)' }, { filter: 'none' }], 160);
     }
 
     onFaint() {
@@ -513,7 +533,7 @@ class Game {
 
     /** Nothing to hang a rope on, or none left: the number of ropes shakes. */
     onNo() {
-        nudge($('ropes').parentElement, View.SHAKE, 260);
+        nudge($('ropes').parentElement, CaveView.SHAKE, 260);
     }
 
     onBag() {
@@ -570,10 +590,10 @@ class Game {
 
     //#region [Input]
     bind() {
-        document.addEventListener('keydown', event => this.onKey(event));
-        document.addEventListener('keyup', event => {
-            const move = Game.MOVES[event.key.toLowerCase()];
-            this.held.delete(move);
+        // the engine hears the keys after the page: what a menu uses stops here and moves nobody
+        document.addEventListener('keydown', event => {
+            if(this.isWaiting || event.ctrlKey || event.metaKey || event.altKey) event.stopPropagation();
+            this.onKey(event);
         });
         window.addEventListener('blur', () => this.letGo());
         window.addEventListener('resize', () => this.fitPixel());
@@ -607,29 +627,28 @@ class Game {
         if(event.repeat) return;
         if(key === 'm') this.toggleMap();
         else if(key === 'escape' || key === 'p') this.pause();
-        else if(!this.view.isMapOpen) this.playKey(key, event);
+        else if(!this.view.isMapOpen) this.playKey(key, event.code);
     }
 
-    playKey(key, event) {
-        const move = Game.MOVES[key];
-        if(move) {
-            event.preventDefault();
-            this.press(move);
-        }
+    playKey(key, code) {
+        const move = Object.keys(Game.KEYS).find(name => Game.KEYS[name].includes(code));
+        if(move) this.learnKey(move);
         else if(key === 'x') this.packPanel.open();
 
         else if(key === 'e' && this.packPanel.here) this.packPanel.take();
         else if(key === 'e') this.act();
     }
 
-    press(move) {
+    /** The engine holds the keys; here they only show that somebody knows them. */
+    learnKey(move) {
         if(this.isWaiting) return;
-        if(move !== 'jump') {
-            this.held.add(move);
-            this.learnMove(move === 'up' || move === 'down');
-            return;
-        }
-        if(!this.thumbs.isJumping) this.held.add('jump');
+        if(move === 'jump') this.learn('jump');
+        else this.learnMove(move === 'up' || move === 'down');
+    }
+
+    /** With a thumb, on the page. */
+    jump() {
+        if(this.isWaiting) return;
         this.hasPressed = true;
         this.learn('jump');
     }
@@ -709,7 +728,7 @@ class Game {
         const $count = $(id);
         if($count.textContent === String(value)) return;
         $count.textContent = value;
-        nudge($count, View.POP, 220);
+        nudge($count, CaveView.POP, 220);
     }
 
     refreshAir() {
@@ -733,15 +752,30 @@ class Game {
             return Icons.img(index < hearts ? 'heart' : 'heartLost');
         });
         $('life').replaceChildren(...$hearts);
-        if(wasHurt) nudge($('life'), View.SHAKE, 260);
+        if(wasHurt) nudge($('life'), CaveView.SHAKE, 260);
     }
     //#endregion
 }
 
-async function openGame() {
-    await document.fonts.load('10px "Pixel 5x7"').catch(() => []);
-    const cave = await opening.makeCave(Game.firstSeed());
-    window.game = new Game(cave);
-    opening.close();
+/** `move`, `use`, `pause` and `reset` are names the engine knows by itself: without keys they take none from the page. */
+function prepareKeys() {
+    Input.map({ ...Game.KEYS, move: { axis2: [] }, use: [], pause: [], reset: [] });
 }
-openGame();
+
+async function openGame() {
+    await document.fonts.load(Pictures.FONT).catch(() => []);
+    const cave = await opening.makeCave(Game.firstSeed());
+    prepareKeys();
+    Sounds.prepare();
+    await Pictures.prepare();
+    Beyond.scene('cave', CaveScene);
+    // a unit of the scene is a pixel of the screen: `CaveView.fit` sets how many there are
+    Beyond.run('cave', {
+        canvas: $('cave'),
+        render: { pixelPerfect: false, filter: 'nearest', fill: true, snap: false },
+        autoPause: false,
+        compat: '1.1.0',
+        data: { cave }
+    });
+}
+openGame().catch(error => Beyond.fail(error));

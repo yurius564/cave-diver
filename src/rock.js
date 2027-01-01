@@ -1,12 +1,12 @@
 /** The rock as a picture, painted once for a cave: every pixel gets its color from the layer and from how near the
- *  open places are. */
+ *  open places are. The graphics card gets it as one texture. */
 
 class Rock {
-    static pictures = new WeakMap();       // cave -> its rock as one picture
+    static painted = new WeakMap();        // cave -> its rock, with the picture
 
-    static pictureOf(cave) {
-        if(!Rock.pictures.has(cave)) runAll(new Rock(cave).painting());
-        return Rock.pictures.get(cave);
+    static of(cave) {
+        if(!Rock.painted.has(cave)) runAll(new Rock(cave).painting());
+        return Rock.painted.get(cave);
     }
 
     constructor(cave) {
@@ -31,31 +31,20 @@ class Rock {
         return [1, 3, 5].map(at => parseInt(color.slice(at, at + 2), 16));
     }
 
-    /** Makes the picture of the whole cavern; each step tells how much is done, 0 to 1. */
+    /** Makes the picture of the whole cavern row by row; each step tells how much is done, 0 to 1. */
     *painting() {
-        const $rock = document.createElement('canvas');
-        $rock.width = this.width;
-        $rock.height = this.height;
-        yield* this.fill($rock);
-        // a phone that needs its memory may empty the picture: then it is painted again
-        $rock.addEventListener('contextrestored', () => runAll(this.fill($rock)));
-        Rock.pictures.set(this.cave, $rock);
-    }
-
-    /** Row by row. */
-    *fill($rock) {
-        const ctx = brushOf($rock);
-        const image = ctx.createImageData(this.width, this.height);
-        const known = new Map();
+        this.image = new ImageData(this.width, this.height);
+        this.known = new Map();
         for(let y = 0; y < this.height; y++) {
-            this.paintRow(image.data, y, known);
+            this.paintRow(y, 0, this.width);
             yield y / this.height;
         }
-        ctx.putImageData(image, 0, 0);
+        Rock.painted.set(this.cave, this);
     }
 
-    paintRow(data, y, known) {
-        for(let x = 0; x < this.width; x++) {
+    paintRow(y, from, to) {
+        const { image: { data }, known } = this;
+        for(let x = from; x < to; x++) {
             const color = this.colorAt(x, y);
             if(!known.has(color)) known.set(color, Rock.channels(color));
             const [red, green, blue] = known.get(color);
@@ -64,6 +53,32 @@ class Rock {
             data[at + 1] = green;
             data[at + 2] = blue;
             data[at + 3] = 255;
+        }
+    }
+
+    /** Gives the picture to the graphics card, also again after the card lost it. */
+    load(renderer) {
+        this.texture = renderer.texture(this.image, 'nearest');
+    }
+
+    unload(renderer) {
+        renderer.drop(this.texture);
+        this.texture = null;
+    }
+
+    /** A tile that changed, and the ones around it, whose edges change with it. */
+    repaint(renderer, column, row) {
+        const left = Math.max(0, (column - 1) * CELL);
+        const top = Math.max(0, (row - 1) * CELL);
+        const right = Math.min(this.width, (column + 2) * CELL);
+        const bottom = Math.min(this.height, (row + 2) * CELL);
+        for(let y = top; y < bottom; y++) this.paintRow(y, left, right);
+        const { gl } = renderer;
+        gl.bindTexture(gl.TEXTURE_2D, this.texture.gl);
+        for(let y = top; y < bottom; y++) {
+            const from = (y * this.width + left) * 4;
+            const line = new Uint8Array(this.image.data.buffer, from, (right - left) * 4);
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, left, y, right - left, 1, gl.RGBA, gl.UNSIGNED_BYTE, line);
         }
     }
 

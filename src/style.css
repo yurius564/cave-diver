@@ -74,29 +74,9 @@ main {
 #cave {
     position: absolute;
     display: block;
-    width: calc(var(--cave-px, var(--px)) * var(--view-width));
-    height: calc(var(--cave-px, var(--px)) * var(--view-height));
-    image-rendering: pixelated;
+    width: 100%;
+    height: 100%;
     touch-action: none;
-    will-change: translate;
-}
-/* the diver moves by pixels of the screen, not of the cave */
-#diver {
-    position: absolute;
-    display: block;
-    width: calc(var(--cave-px, var(--px)) * var(--body-width));
-    height: calc(var(--cave-px, var(--px)) * var(--body-height));
-    image-rendering: pixelated;
-    pointer-events: none;
-    will-change: translate;
-}
-#signs {
-    position: absolute;
-    display: block;
-    width: calc(var(--px) * var(--signs-width));
-    height: calc(var(--px) * var(--signs-height));
-    image-rendering: pixelated;
-    pointer-events: none;
 }
 b,
 h1,
