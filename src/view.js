@@ -43,6 +43,7 @@ const ROLL_STEPS = 6;                               // quarters of a turn in a r
 const FLIP = { speed: 75 };                         // pixels a second up, and down again, between which a jump turns over
 const FAINTING = { time: 1400, dim: 0.75 };             // ms you lie where you fell, and how much light goes meanwhile
 const MOLE_STEPS = [0, 0, 0, 1, 0, 0, 0, 1, 2];     // a mole sniffs, and blinks now and then
+const HOP = { time: 420, high: 2.2 };          // of a find out of a chest: milliseconds, tiles
 const FIND_STEPS = [0, 0, 0, 0, 1, 2];              // frames of a find that moves: mostly still
 const ORE_COLORS = {
     coal: '#b3b8d0', copper: '#ff9a5c', silver: '#e6eef7', gold: '#ffd75a', cobalt: '#5a8cff', gem: '#8af0e0',
@@ -88,6 +89,7 @@ class CaveView {
         this.isMapOpen = false;
         this.themes = new Themes(this);
         this.dangers = new DangerView(this);
+        this.ruins = new RuinView(this);
         this.under = 0;          // pixels the view may go below the cave: a phone has its card there
         this.signs = new Signs(this, this.layers.signs);
         this.unpainted = 0;      // seconds since the cave was drawn
@@ -176,6 +178,7 @@ class CaveView {
         this.cave = dive.cave;
         this.rock = Rock.of(dive.cave);
         this.rock.load(this.renderer);
+        this.ruins.show(dive.cave);
         this.light.show(dive);
         this.bits = [];
         this.labels = [];
@@ -194,6 +197,7 @@ class CaveView {
     /** The graphics card lost its textures. */
     reload() {
         this.rock?.load(this.renderer);
+        this.ruins.load();
         this.isStale = true;
     }
 
@@ -330,8 +334,10 @@ class CaveView {
         this.drawOn('wall', () => this.drawWall());
         this.drawOn('decoration', () => this.themes.drawBehind());
         this.drawOn('cave', () => {
+            this.ruins.draw(this.layer, false);
             this.drawClimbs();
             this.drawWater(DEEP_WATER);
+            this.ruins.draw(this.layer, true);
             this.drawThings();
             this.dangers.draw();
         });
@@ -476,8 +482,7 @@ class CaveView {
             const isSeen = index <= dive.layersSeen;
             layer.box(isSeen ? edge : '#e0c896', board.left + 2, board.top + 1 + index, board.width - 4, 1);
         });
-        const rows = LAYERS.length;
-        const deepest = Math.min(rows - 1, Math.floor(dive.deepest / CAVE.height * rows));
+        const deepest = Cave.layerIndexAt(CAVE.surface + dive.deepest);
         layer.box('#ee5a52', board.left + 1, board.top + 1 + deepest, board.width - 2, 1);
     }
 
@@ -594,6 +599,10 @@ class CaveView {
         cave.things.forEach((thing, index) => {
             const x = (thing.x + 0.5) * CELL;
             const y = (thing.y + 1) * CELL;
+            if(thing.kind === 'chest') {
+                if(this.isShown(x, y)) this.ruins.drawChest(this.layer, x, y, dive.gone.has(index));
+                return;
+            }
             if(dive.gone.has(index) || !this.isShown(x, y) || this.isBehindDoor(thing)) return;
             // DangerView draws these with their states
             if(thing.kind === 'bell' || thing.kind === 'lever') return;
@@ -616,8 +625,20 @@ class CaveView {
             if(thing.kind === 'ore') this.drawLip(thing.y, x, y);
             this.sprite(name, x - w / 2, y - h, { frame });
         });
-        for(const { x, y, item } of dive.dropped) this.drawFind(item.name, (x + 0.5) * CELL, (y + 1) * CELL);
+        for(const thing of dive.dropped) {
+            const { x, y } = this.placeOf(thing);
+            this.drawFind(thing.item.name, (x + 0.5) * CELL, (y + 1) * CELL);
+        }
         if(dive.bag) this.sprite('bag', dive.bag.x * CELL, (dive.bag.y + 1) * CELL - ART.bag.h);
+    }
+
+    /** What jumps out of a chest is on its way for a moment. */
+    placeOf(thing) {
+        const { hop } = this;
+        const part = hop?.thing === thing ? (performance.now() - hop.start) / HOP.time : 1;
+        if(part >= 1) return thing;
+        const rise = Math.sin(part * Math.PI) * HOP.high;
+        return { x: hop.x + (thing.x - hop.x) * part, y: thing.y - rise };
     }
 
     /** Ores of a sealed room are seen once its door is open. */

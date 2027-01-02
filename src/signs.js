@@ -55,7 +55,8 @@ class Signs {
         for(let y = 0; y < cave.height; y++) {
             for(let x = 0; x < cave.width; x++) {
                 const cell = y * cave.width + x;
-                if(!dive.seen[cell] || cave.isSolid(x, y)) continue;
+                const isWall = cave.isSolid(x, y) && cave.ruins.colorAt(cell) === null;
+                if(!dive.seen[cell] || isWall) continue;
                 image.data.set([...Rock.channels(this.mapColor(x, y)), 255], cell * 4);
             }
         }
@@ -64,9 +65,12 @@ class Signs {
 
     mapColor(x, y) {
         const { cave } = this;
+        const ofRuin = cave.ruins.colorAt(y * cave.width + x);
+        if(ofRuin) return ofRuin;
         if(cave.climbAt(x, y)) return WOOD.light;
         if(cave.isWater(x, y)) return WATER.main;
-        return y < CAVE.surface ? LOOK.sky[1] : Rock.zoneAt(y).far;
+        if(y < CAVE.surface) return LOOK.sky[1];
+        return Rock.zoneAt(y).far;
     }
 
     dropMap() {

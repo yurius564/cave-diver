@@ -27,7 +27,7 @@ class Game {
     static TENSE = { on: 0.3, off: 0.4 };       // parts of a tank
     static GOAL = 'Bring up the core';
     static GOAL_TIME = 7;        // s the goal stands on the screen in a new cave
-    static FIRST = 63;           // the cave of the very first run: a find on each side of the start, ladder in sight
+    static FIRST = 25;           // the cave of the very first run: a find on each side of the start, ladder in sight
     static KEYS = {
         left: ['KeyA', 'ArrowLeft'],
         right: ['KeyD', 'ArrowRight'],
@@ -434,6 +434,13 @@ class Game {
         if(FINDS[name].habit) this.facts.finds++;
         this.sounds.play('take');
         this.flights.push(name);
+    }
+
+    onChest({ x, y }) {
+        this.sounds.play('coins');
+        this.view.burst((x + 0.5) * CELL, y * CELL, '#ffd75a', 10, 60);
+        this.view.hop = { thing: this.dive.dropped.at(-1), x, start: performance.now() };
+        this.save();
     }
 
     onTrade({ name }) {

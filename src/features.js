@@ -73,7 +73,7 @@ class Features {
         for(const cell of cave.goodPlaces()) {
             const x = cell % cave.width;
             const y = Math.floor(cell / cave.width);
-            if(y < CAVE.surface + 14 || !this.isLevelRock(x - 1, x + wide, y)) continue;
+            if(y < CAVE.surface + 14 || !this.isLevelRock(x - 1, x + wide, y) || cave.ruins.isHost(x, y)) continue;
             const depths = Array.from({ length: wide }, (none, at) => cave.floorUnder(x + at, y + 1) - y);
             const isOpen = depths[0] === depths[1] && depths[0] >= least && depths[0] <= most;
             const isBlind = !isOpen && this.isRockBelow(x - 1, x + wide, y + 1, least + 5) && y < cave.height - 40;

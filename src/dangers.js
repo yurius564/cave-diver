@@ -64,7 +64,7 @@ class DangerPlacer {
         const { home, gap } = DANGERS[kind];
         const isMild = layer === home - 1;
         const top = isMild ? Cave.layerTop(layer) + (Cave.layerTop(layer + 1) - Cave.layerTop(layer)) * MILD : 0;
-        const here = spots.filter(({ y }) => Cave.layerIndexAt(y) === layer && y >= top);
+        const here = spots.filter(({ x, y }) => Cave.layerIndexAt(y) === layer && y >= top && !cave.ruins.isHost(x, y));
         let left = count;
         while(left > 0 && here.length > 0) {
             // every spot gets one try

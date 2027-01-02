@@ -305,7 +305,19 @@ class CaveLight {
             const radius = glow + flicker;
             lamps.push({ x, y, eye, radius, power, depths: this.depths.get(index) });
         });
-        return lamps;
+        return [...lamps, ...this.ruinLamps()];
+    }
+
+    /** The lamps that still burn in the ruins. */
+    ruinLamps() {
+        const { dive, cave, view } = this;
+        const isFound = ({ x, y }) => dive.seen[Math.floor((y - 2) / CELL) * cave.width + Math.floor(x / CELL)] === 1;
+        return view.ruins.flames.filter(flame => view.isShown(flame.x, flame.y, 60) && isFound(flame)).map(({ x, y, name, isEmber }) => {
+            const eye = { x, y: y - 3 };
+            if(!this.depths.has(name)) this.depths.set(name, this.depthsFrom(eye));
+            const radius = (isEmber ? 16 : 26) + Math.sin(view.idle / 150 + x) * 1.5;
+            return { x, y: y - 3, eye, radius, power: 0.75, depths: this.depths.get(name) };
+        });
     }
 
     depthsFrom({ x, y }) {

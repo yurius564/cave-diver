@@ -1,7 +1,9 @@
 /** Makes the cavern from a seed: halls joined by galleries and drops, lakes, and ladders and ropes wherever you could
  *  not get back otherwise. Every open place can be reached from the mine mouth and left again. */
 
-const CAVE = { width: 200, height: 372, surface: 12, halls: 128 };
+// how many tiles the first layer is high, and how many more each one under it
+const DEPTH = { first: 50, more: 5 };
+const CAVE = { width: 200, height: 642, surface: 12, halls: 224 };
 
 /** Nine layers on the way down, each with its own rock and one small rule.
  *  hall: sizes in tiles; isBuilt: with straight walls; way: gallery radius; lakes: how many halls may fill up; basins: lakes in the floor; air: how fast it goes; lamp: its reach;
@@ -34,14 +36,15 @@ const MOST_WATER = 700;          // cells of a lake
 const BASIN = { wide: [7, 15], deep: [4, 7], usual: 2 };      // a lake in the floor of a hall, in tiles; how many
 const CLIMB = 34;                // tiles of the longest ladder or rope
 const LONG_CLIMB = 60;           // where no other one fits
+const LADDER_IN_RUIN = 6;       // so many tiles longer seems a climb for every thing of a ruin behind it
 const SMALL_PART = 60;           // places: less than that may be filled up again
 const ROCK = 1;
 const AIR = 0;
 
 // how many things lie in a cave
 const PLENTY = { ores: [34, 32, 36, 36, 36, 36, 36, 34, 34], caps: 150, bundles: 16 };
-// where the fires of a layer are, as parts of its height and of the width of the cave
-const FIRES = [{ down: 0.3, side: 0.2 }, { down: 0.3, side: 0.8 }, { down: 0.8, side: 0.5 }];
+// the fires of a layer: one row of them every `gap` tiles, by turns two at the sides and one in the middle
+const FIRES = { gap: 21, sides: [[0.2, 0.8], [0.5]] };
 // a treasure waits in a walled room every three layers. room: inside size in tiles
 const VAULT = { layers: [1, 4, 7], room: { w: 9, h: 4 }, tries: 400 };
 // a hole in a lake is filled when it takes no more than so many tiles; a pool that is left has at least so many
@@ -49,7 +52,8 @@ const SETTLE = { more: 90, least: 4, ladders: 12 };         // the most ladders 
 // how often a cave is dug again when somebody could not win in it, and how far apart the numbers it is made from are
 const AGAIN = { most: 20, step: 104729 };
 // how much of the digging is done after each part, by the time it takes; rounds: of ladders in most caves
-const DONE = { lakes: 0.1, ladders: 0.5, rounds: 140, shafts: 0.58, vaults: 0.64, fires: 0.7, dangers: 0.84, things: 0.92 };
+const DONE = { halls: 0.05, lakes: 0.14, ladders: 0.6, rounds: 240, shafts: 0.67, vaults: 0.73, fires: 0.77, dangers: 0.87, things: 0.91, water: 0.94 };
+const MOST_ROUNDS = 400;         // of ladders, until everything is joined
 
 /** Goes through all steps of a work at once. */
 function runAll(steps) {
@@ -80,6 +84,7 @@ class Cave {
     rooms;
     sealed;
     features;
+    ruins;
     things;
     dangers;
     burrows;
@@ -125,23 +130,34 @@ class Cave {
         this.room = 2;                                               // tiles of height that the ways are made for
         this.walls = new Set();                                      // cells of the vault walls
         this.rooms = new Set();                                      // open cells inside the vaults
+        this.ruins = new Ruins(this, number);
+        yield* this.begin('halls', 0);
         this.dig();
         this.smooth();
         this.openMouth();
+        this.ruins.buildRooms();
+        yield* this.begin('lakes', DONE.halls);
         this.fillLakes();
-        yield DONE.lakes;
+        yield* this.begin('ladders', DONE.lakes);
         for(const round of this.joining()) {
             const part = Math.min(1, round / DONE.rounds);
             yield DONE.lakes + (DONE.ladders - DONE.lakes) * part;
         }
+        yield* this.begin('vaults', DONE.ladders);
         this.features = new Features(this);
         this.features.digShafts();
         yield DONE.shafts;
         this.carveVaults();
         this.features.carve();
-        yield DONE.vaults;
         this.things = [];
+        yield* this.begin('dangers', DONE.vaults);
         yield* this.placeThings();
+    }
+
+    /** The name of the step that comes now, for the page; told before its work starts. */
+    *begin(stage, part) {
+        this.stage = stage;
+        yield part;
     }
 
     /** Every trophy has its room, and somebody gets to each of them and to the core and back out, also with every
@@ -187,6 +203,8 @@ class Cave {
     }
 
     set(x, y, kind) {
+        // no gallery goes through the walls and floors of a ruin
+        if(this.ruins?.kept.has(y * this.width + x)) return;
         if(x > 1 && x < this.width - 2 && y >= 0 && y < this.height - 3) this.cells[y * this.width + x] = kind;
     }
     //#endregion
@@ -195,7 +213,8 @@ class Cave {
     dig() {
         const first = { x: Math.floor(this.width / 2), y: CAVE.surface + 9, w: 9, h: 4 };
         this.halls.push(first);
-        for(let attempt = 0; attempt < 1400 && this.halls.length < CAVE.halls; attempt++) {
+        this.ruins.placeHalls(this.halls);
+        for(let attempt = 0; attempt < 2600 && this.halls.length < CAVE.halls; attempt++) {
             const y = this.int(CAVE.surface + 12, this.height - 14);
             const { w, h } = Cave.layerAt(y).hall;
             const hall = {
@@ -209,7 +228,7 @@ class Cave {
             });
             if(isFree) this.halls.push(hall);
         }
-        for(const hall of this.halls) this.digHall(hall);
+        for(const hall of this.halls) if(!hall.isRuin) this.digHall(hall);
         this.joinHalls();
     }
 
@@ -236,14 +255,23 @@ class Cave {
         while(rest.length > 0) {
             let best = null;
             for(const a of joined) for(const b of rest) if(!best || far(a, b) < best.far) best = { a, b, far: far(a, b) };
-            this.digWay(best.a, best.b);
+            this.joinTwo(best.a, best.b);
             joined.push(best.b);
             rest.splice(rest.indexOf(best.b), 1);
         }
         for(const a of this.halls) {
             const near = this.halls.filter(b => b !== a && far(a, b) < 44);
-            if(near.length > 1 && this.random() < 0.45) this.digWay(a, near[this.int(0, near.length - 1)]);
+            if(near.length > 1 && this.random() < 0.45) this.joinTwo(a, near[this.int(0, near.length - 1)]);
         }
+    }
+
+    /** A hall with ground for a ruin is entered at its side, over the floor. */
+    joinTwo(a, b) {
+        const doorOf = (hall, other) => {
+            if(!hall.isHost) return hall;
+            return { x: hall.x + Math.sign(other.x - hall.x || 1) * (hall.w - 1), y: hall.y };
+        };
+        this.digWay(doorOf(a, b), doorOf(b, a));
     }
 
     /** A gallery that wanders a bit: level stretches and steep ones take turns. */
@@ -381,10 +409,23 @@ class Cave {
     /** Water lies still: everything joined below its level is full. */
     fillLakes() {
         for(const layer of LAYERS) {
-            const halls = this.halls.slice(1).filter(hall => Cave.layerAt(hall.y) === layer);
+            const inLayer = this.halls.slice(1).filter(hall => Cave.layerAt(hall.y) === layer);
+            for(const hall of inLayer.filter(({ isWet }) => isWet)) this.digRuinLake(hall);
+            const halls = inLayer.filter(hall => !hall.isRuin && !hall.isHost);
             if(halls.length === 0) continue;
             this.digBasins(halls, layer.basins ?? BASIN.usual);
             this.fillLakesIn(halls, layer);
+        }
+    }
+
+    /** As wide as there is room for. */
+    digRuinLake({ x, y, w }) {
+        for(let wide = w + 6; wide >= 9; wide--) {
+            for(let side = 0; side <= 6; side++) {
+                for(const from of [x - Math.floor(wide / 2) - side, x - Math.floor(wide / 2) + side]) {
+                    if(this.digBasin(from, wide, 6, y)) return;
+                }
+            }
         }
     }
 
@@ -407,7 +448,7 @@ class Cave {
         const top = Math.max(...floors) + 1;
         if(top - Math.min(...floors) > 3 || top + deep > this.height - 6) return false;
         for(let y = top; y <= top + deep + 1; y++) {
-            for(let x = from - 2; x < from + wide + 2; x++) if(!this.isSolid(x, y)) return false;
+            for(let x = from - 2; x < from + wide + 2; x++) if(!this.isSolid(x, y) || this.ruins.keepsDry(x, y)) return false;
         }
         columns.forEach((x, at) => {
             // shallow at the shores
@@ -454,6 +495,7 @@ class Cave {
                 const next = { x: spot.x + dx, y: spot.y + dy };
                 const cell = next.y * this.width + next.x;
                 if(next.y < level || this.isSolid(next.x, next.y) || cells.has(cell)) continue;
+                if(this.ruins.keepsDry(next.x, next.y)) return null;
                 cells.add(cell);
                 queue.push(next);
                 if(cells.size > MOST_WATER) return null;
@@ -675,7 +717,7 @@ class Cave {
     /** Adds ladders and ropes until every place can be reached and left again. What stays cut off becomes rock. */
     *joining() {
         this.moves = null;
-        for(let round = 0; round < 260; round++) {
+        for(let round = 0; round < MOST_ROUNDS; round++) {
             yield round;
             const places = this.allPlaces();
             const good = this.goodCells(places);
@@ -683,8 +725,9 @@ class Cave {
             if(cut.length === 0) return;
             if(this.hangOne(cut, good) || this.hangOne(cut, good, LONG_CLIMB)) continue;
             // a corner that nobody gets out of becomes rock, a whole part of the cave gets a gallery
-            if(cut.length < SMALL_PART) this.closeOff(cut, good);
-            else this.digLink(cut, good);
+            const isRuin = cut.some(cell => this.ruins.tiles.has(cell));
+            const isJoined = (cut.length >= SMALL_PART || isRuin) && this.digLink(cut, good);
+            if(!isJoined && !this.closeOff(cut, good) && !this.closeOff(cut, good, true)) return;
         }
     }
 
@@ -698,7 +741,10 @@ class Cave {
             const y = Math.floor(cell / this.width);
             for(const side of [-1, 0, 1]) {
                 const climb = this.climbBetween(x + side, y, good, longest);
-                if(climb && (!best || climb.length < best.length) && isFine(climb)) best = climb;
+                if(!climb) continue;
+                // a ladder in front of what stands in a ruin only where it has to be
+                climb.cost = climb.length + this.ruins.countOn(climb) * LADDER_IN_RUIN;
+                if((!best || climb.cost < best.cost) && isFine(climb)) best = climb;
             }
         }
         if(!best) return false;
@@ -737,10 +783,11 @@ class Cave {
         return null;
     }
 
-    /** A gallery from a place that is cut off to the nearest one that is not. */
+    /** A gallery from a place that is cut off to the nearest one that is not. False when walls are in every way. */
     digLink(cut, good) {
         const spotOf = cell => ({ x: cell % this.width, y: Math.floor(cell / this.width) });
-        const goals = good.list.filter(cell => cell > (CAVE.surface + 6) * this.width).map(spotOf);
+        const isOutside = cell => cell > (CAVE.surface + 6) * this.width && !this.ruins.tiles.has(cell);
+        const goals = good.list.filter(isOutside).map(spotOf);
         let best = null;
         for(const from of cut.filter((none, at) => at % 5 === 0).map(spotOf)) {
             for(const to of goals) {
@@ -748,19 +795,59 @@ class Cave {
                 if(!best || far < best.far) best = { from, to, far };
             }
         }
-        this.digWay(best.from, best.to);
         this.moves = null;
+        if(this.ruins.isBetween(best.from, best.to)) return this.digAround(cut, goals);
+        this.digWay(best.from, best.to);
+        return true;
     }
 
-    closeOff(cut, good) {
-        const keep = new Set();
-        for(const cell of good.list) {
-            for(let dy = -3; dy <= 1; dy++) for(let dx = -1; dx <= 1; dx++) keep.add(cell + dy * this.width + dx);
+    /** The shortest gallery that leaves the walls of the ruins alone. */
+    digAround(cut, goals) {
+        const { kept } = this.ruins;
+        const isOpen = cell => !kept.has(cell) && !kept.has(cell - this.width);
+        const wanted = new Set(goals.map(({ x, y }) => y * this.width + x));
+        const cameFrom = new Map(cut.map(cell => [cell, null]));
+        const queue = [...cut];
+        let end = null;
+        for(let at = 0; at < queue.length && end === null; at++) {
+            const cell = queue[at];
+            if(wanted.has(cell)) end = cell;
+            const x = cell % this.width;
+            for(const step of [-1, 1, this.width, -this.width]) {
+                const next = cell + step;
+                const isInside = x + step > 3 && x + step < this.width - 4 || Math.abs(step) > 1;
+                const isDeep = next > (CAVE.surface + 6) * this.width && next < (this.height - 6) * this.width;
+                if(!isInside || !isDeep || cameFrom.has(next) || !isOpen(next)) continue;
+                cameFrom.set(next, cell);
+                queue.push(next);
+            }
         }
+        for(let cell = end; cell !== null; cell = cameFrom.get(cell)) {
+            const x = cell % this.width;
+            const y = Math.floor(cell / this.width);
+            for(let dy = -2; dy <= 0; dy++) for(let dx = -1; dx <= 1; dx++) this.set(x + dx, y + dy, AIR);
+        }
+        return end !== null;
+    }
+
+    /** Fills what is cut off with rock, but for the room around the good places; isTight: only they themselves and the
+     *  tile over them stay free. Answers whether anything changed. */
+    closeOff(cut, good, isTight = false) {
+        const keep = new Set();
+        const [up, down, side] = isTight ? [-1, 0, 0] : [-3, 1, 1];
+        for(const cell of good.list) {
+            for(let dy = up; dy <= down; dy++) for(let dx = -side; dx <= side; dx++) keep.add(cell + dy * this.width + dx);
+        }
+        let isChanged = false;
         for(const cell of cut) {
-            for(const part of [cell, cell - this.width]) if(!keep.has(part) && part > CAVE.surface * this.width) this.cells[part] = ROCK;
+            for(const part of [cell, cell - this.width]) {
+                if(keep.has(part) || part <= CAVE.surface * this.width || this.cells[part] === ROCK) continue;
+                this.cells[part] = ROCK;
+                isChanged = true;
+            }
         }
         this.moves = null;
+        return isChanged;
     }
     //#endregion
 
@@ -771,8 +858,9 @@ class Cave {
     }
 
     static layerIndexAt(y) {
-        const index = Math.floor(Cave.depthOf(y) * LAYERS.length);
-        return Math.max(0, Math.min(LAYERS.length - 1, index));
+        let index = 0;
+        while(index < LAYERS.length - 1 && y >= Cave.layerTop(index + 1)) index++;
+        return index;
     }
 
     static layerAt(y) {
@@ -781,14 +869,14 @@ class Cave {
 
     /** The first row of a layer. */
     static layerTop(index) {
-        const rows = CAVE.height - CAVE.surface;
-        return CAVE.surface + Math.ceil(index / LAYERS.length * rows);
+        return CAVE.surface + index * DEPTH.first + index * (index - 1) / 2 * DEPTH.more;
     }
 
     *placeThings() {
         const { width } = this;
         const spotOf = cell => ({ x: cell % width, y: Math.floor(cell / width) });
         const isGround = ({ x, y }) => y > CAVE.surface + 4 && this.isSolid(x, y + 1) && !this.climbAt(x, y);
+        const isNoHost = ({ x, y }) => !this.ruins.isHost(x, y);
         const taken = [];
         const isFar = (spot, gap) => taken.every(other => Math.hypot(other.x - spot.x, other.y - spot.y) >= gap);
         const put = (kind, spot, gap) => {
@@ -802,10 +890,10 @@ class Cave {
         const before = [...this.goodPlaces()].map(spotOf).filter(isGround);
         this.placeCore(before, put);
         this.placeTreasures(put);
-        this.placeCamps(before, put);
+        this.placeCamps(before.filter(isNoHost), put);
         yield DONE.fires;
         new DangerPlacer(this).placeAll();
-        yield DONE.dangers;
+        yield* this.begin('finds', DONE.dangers);
         // what lies on a floor that may be gone would hang in the air
         const isSteady = ({ x, y }) => !this.dangerAt('floor', x, y) && !this.isBesideDanger(x, y);
         const reached = [...this.goodPlaces()].map(spotOf);
@@ -826,6 +914,8 @@ class Cave {
         this.settleWater();
         this.lowerCore(reached, good);
         this.findBurrows(ground);
+        yield* this.begin('ruins', DONE.water);
+        for(const part of this.ruins.dressing()) yield DONE.water + (1 - DONE.water) * part;
         this.moves = null;
     }
 
@@ -895,6 +985,7 @@ class Cave {
             if(kind !== 'embers' && kind !== 'vent') continue;
             for(let row = y; row < y + height; row++) for(let column = x; column < x + width; column++) cells.push(row * this.width + column);
         }
+        cells.push(...this.ruins.dryCells());
         return new Set(cells.filter(cell => this.water[cell] === 0));
     }
 
@@ -984,8 +1075,11 @@ class Cave {
         const floors = reached.filter(isFloor);
         const lowest = floors.reduce((most, { y }) => Math.max(most, y), 0);
         const row = floors.filter(({ y }) => y === lowest);
-        const calm = row.filter(spot => good.includes(spot) && !this.dangerAt('whirl', spot.x, spot.y));
-        const [spot] = (calm.length > 0 ? calm : row).toSorted((a, b) => this.roomAround(b) - this.roomAround(a));
+        const steady = row.filter(({ x, y }) => !this.dangerAt('whirl', x, y) && !this.dangerAt('floor', x, y));
+        const calm = steady.filter(spot => good.includes(spot));
+        const [spot] = [calm, steady, row].find(({ length }) => length > 0).toSorted((a, b) => this.roomAround(b) - this.roomAround(a));
+        // no safe place down there: then the danger beside it goes
+        this.takeOut(this.lastingBeside(spot.x, spot.y));
         const at = this.things.findIndex(({ kind }) => kind === 'core');
         this.things[at] = { ...this.things[at], x: spot.x, y: spot.y };
         this.meters = lowest + 1 - CAVE.surface;
@@ -1041,10 +1135,14 @@ class Cave {
 
     /** Nothing lies on or right beside thorns, embers or a vent: nobody is lured into them. */
     isBesideDanger(x, y) {
-        return this.dangers.some(({ kind, at, width }) => {
-            const isLasting = kind === 'thorns' || kind === 'embers' || kind === 'vent';
-            const isClose = x >= at.x - 1 && x <= at.x + width && Math.abs(y - at.y) <= 1;
-            return isLasting && isClose;
+        return this.lastingBeside(x, y).length > 0;
+    }
+
+    /** Thorns, embers and vents right beside a place. */
+    lastingBeside(x, y) {
+        return this.dangers.filter(({ kind, at, width, height }) => {
+            const isLasting = height > 0 && ['thorns', 'embers', 'vent'].includes(kind);
+            return isLasting && x >= at.x - 1 && x <= at.x + width && Math.abs(y - at.y) <= 1;
         });
     }
 
@@ -1146,9 +1244,8 @@ class Cave {
     /** A fire to breathe at in every part of the cave, so no way to the next one is too long. */
     placeCamps(ground, put) {
         for(let index = 0; index < LAYERS.length; index++) {
-            for(const { down, side } of FIRES) {
-                const row = (index + down) / LAYERS.length;
-                const wanted = { x: this.width * side, y: CAVE.surface + row * (this.height - CAVE.surface) };
+            for(const { x, y } of this.firePlaces(index)) {
+                const wanted = { x, y };
                 const isFlat = ({ x, y }) => [-1, 1].every(dx => this.isPlace(x + dx, y) && this.isSolid(x + dx, y + 1)) && !this.isWater(x, y);
                 const near = ground.filter(isFlat).sort((a, b) => {
                     return Math.hypot(a.x - wanted.x, a.y - wanted.y) - Math.hypot(b.x - wanted.x, b.y - wanted.y);
@@ -1156,6 +1253,17 @@ class Cave {
                 put('camp', near[0], 16);
             }
         }
+    }
+
+    /** Where the fires of a layer should be. */
+    firePlaces(index) {
+        const top = Cave.layerTop(index);
+        const high = Cave.layerTop(index + 1) - top;
+        const rows = Math.round(high / FIRES.gap);
+        return Array.from({ length: rows }, (none, row) => {
+            const y = top + high * (row + 0.6) / rows;
+            return FIRES.sides[row % 2].map(side => ({ x: this.width * side, y }));
+        }).flat();
     }
 
     oreIn({ ores }) {

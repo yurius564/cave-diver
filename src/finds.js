@@ -32,7 +32,7 @@ const FINDS = {
 };
 
 // the kind of cave a save belongs to: one of another number starts a new cave
-const CONTENT = 4;
+const CONTENT = 5;
 
 /** How many of a find lie in each layer. */
 function layersOf(name) {

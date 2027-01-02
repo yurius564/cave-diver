@@ -88,6 +88,8 @@ class Rock {
         const row = Math.floor(y / CELL);
         const zone = Rock.zoneAt(row + this.waves[x]);
         const cell = row * cave.width + column;
+        const ofRuin = cave.ruins.letterOfRoom(cell);
+        if(ofRuin) return Rock.ruinColor(zone, x, y, ofRuin);
         if(cave.rooms.has(cell)) return Rock.brickColor(x, y, zone.far, zone.back);
         if(cave.walls.has(cell)) return this.wallColor(zone, x, y, column, row);
         if(!cave.isSolid(column, row)) return this.openColor(zone, x, y, row);
@@ -95,6 +97,20 @@ class Rock {
         const inside = { x: x % CELL, y: y % CELL };
         const isOpen = (dx, dy) => !cave.isSolid(column + dx, row + dy);
         return this.flatColor(zone, x, y, inside, isOpen);
+    }
+
+    /** A room among the ruins: bricks, boards on beams, and behind them a wall with worn plaster. */
+    static ruinColor(zone, x, y, letter) {
+        const { light, main, dark } = RUIN_COLORS.wood;
+        const down = y % CELL;
+        if(letter === 'B') return down === 0 ? zone.moss : Rock.brickColor(x, y, zone.edge, zone.stone);
+        if(letter === 'W') {
+            if(down < 4) return down === 0 ? light : x % 16 === 15 || down === 3 ? dark : main;
+            const isBeam = x % 24 < 4;
+            if(isBeam || down === 4) return dark;
+        }
+        const isWorn = Rock.noise(Math.floor(x / 11), Math.floor(y / 7), 15) > 0.62;
+        return isWorn ? Rock.brickColor(x, y, zone.back, mixed(zone.back, zone.rock, 0.3)) : Rock.farColor(zone, x, y);
     }
 
     /** The wall of a vault; where the tunnel comes in it is open, with a stone laid over the way in. */

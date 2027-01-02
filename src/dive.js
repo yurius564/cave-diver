@@ -308,6 +308,7 @@ class Dive {
             if(given > 2) this.tell('bell', thing);
         }
         else if(thing.kind === 'lever') this.pull(thing);
+        else if(thing.kind === 'chest') this.openChest(thing, index);
         else if(thing.kind === 'ore') this.take(thing, index);
         else if(thing.kind === 'bundle') {
             this.gone.add(index);
@@ -327,6 +328,17 @@ class Dive {
             this.carried.push({ treasure: 'core', index });
             this.tell('heart', thing);
         }
+    }
+
+    /** What was in it jumps out and lies beside it, where there is ground. */
+    openChest({ x, y, holds }, index) {
+        const { cave } = this;
+        const isFree = side => !cave.isSolid(x + side, y) && cave.isSolid(x + side, y + 1) && !cave.dangerAt('floor', x + side, y);
+        const away = this.diver.tile.x <= x ? 1 : -1;
+        const side = [away, -away].find(isFree) ?? 0;
+        this.gone.add(index);
+        this.dropped.push({ x: x + side, y, item: Dive.item(holds) });
+        this.tell('chest', { x, y });
     }
 
     /** The part of a tank a fire or a bell of air has for one dive. */
